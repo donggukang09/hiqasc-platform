@@ -393,9 +393,64 @@
     body { background: white; padding: 0; }
     .toolbar { display: none; }
     #reportForm { box-shadow: none; max-width: 100%; }
-    .add-row-btn, .del-btn { display: none; }
+    .add-row-btn, .del-btn, .attendee-actions { display: none; }
     .photo-upload-area .upload-prompt { display: none; }
   }
+
+  /* ── 참석자 명단 선택 ── */
+  .attendee-actions { display: flex; gap: 10px; margin-top: 12px; }
+  .attendee-actions .add-row-btn { margin-top: 0; flex: 1; }
+  .roster-btn {
+    flex: 1;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    font-family: 'Noto Sans KR', sans-serif;
+    font-size: 12px; font-weight: 600;
+    color: var(--white); background: var(--navy);
+    border: 1.5px solid var(--navy); border-radius: 4px;
+    padding: 8px 16px; cursor: pointer; transition: all .2s;
+  }
+  .roster-btn:hover { background: var(--navy-mid); }
+
+  .roster-modal {
+    display: none; position: fixed; inset: 0; z-index: 9000;
+    background: rgba(26,39,68,.55);
+    align-items: center; justify-content: center; padding: 16px;
+  }
+  .roster-modal.show { display: flex; }
+  .roster-box {
+    background: var(--white); width: 100%; max-width: 560px; max-height: 85vh;
+    border-radius: 6px; display: flex; flex-direction: column; overflow: hidden;
+    box-shadow: 0 10px 40px rgba(0,0,0,.25);
+  }
+  .roster-head {
+    background: var(--navy); color: var(--white);
+    padding: 16px 22px; display: flex; justify-content: space-between; align-items: center;
+  }
+  .roster-head h3 { font-size: 15px; font-weight: 700; }
+  .roster-close { background: none; border: none; color: rgba(255,255,255,.7); font-size: 20px; cursor: pointer; }
+  .roster-body { padding: 16px 22px; overflow-y: auto; flex: 1; }
+  .roster-notice { font-size: 11px; color: var(--red); margin-bottom: 10px; }
+  .roster-team { margin-bottom: 16px; }
+  .roster-team-head {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 12px; font-weight: 700; color: var(--navy);
+    padding-bottom: 6px; margin-bottom: 8px; border-bottom: 1px solid var(--gray-200);
+    cursor: pointer;
+  }
+  .roster-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .roster-item {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 13px; padding: 6px 8px; border-radius: 4px;
+    background: var(--gray-100); border: 1.5px solid var(--gray-200); cursor: pointer;
+  }
+  .roster-item:has(input:checked) { border-color: var(--navy); background: rgba(26,39,68,.06); }
+  .roster-item small { color: var(--gray-400); font-size: 10px; margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .roster-foot {
+    padding: 12px 22px; border-top: 1px solid var(--gray-200);
+    display: flex; align-items: center; gap: 10px;
+  }
+  .roster-count { font-size: 12px; color: var(--gray-600); flex: 1; }
+  @media (max-width: 520px) { .roster-list { grid-template-columns: repeat(2, 1fr); } }
 
   /* ── LOADING OVERLAY ── */
   .loading-overlay {
@@ -522,7 +577,10 @@
         <tbody id="attendeeBody"></tbody>
       </table>
     </div>
-    <button class="add-row-btn" onclick="addRow()">＋ 참석자 추가</button>
+    <div class="attendee-actions">
+      <button class="roster-btn" onclick="openRosterModal()">👥 명단에서 선택</button>
+      <button class="add-row-btn" onclick="addRow()">＋ 직접 추가</button>
+    </div>
   </div>
 
   <!-- 3. 교육 사진 -->
@@ -544,6 +602,22 @@
     <span class="footer-company">HIQASC</span>
     <span>DEVELOPED BY DONGGU KANG</span>
     <span id="footerDate"></span>
+  </div>
+</div>
+
+<!-- 참석자 명단 선택 모달 -->
+<div class="roster-modal" id="rosterModal" onclick="if(event.target===this) closeRosterModal()">
+  <div class="roster-box">
+    <div class="roster-head">
+      <h3>참석자 명단 선택</h3>
+      <button class="roster-close" onclick="closeRosterModal()">×</button>
+    </div>
+    <div class="roster-body" id="rosterBody">불러오는 중...</div>
+    <div class="roster-foot">
+      <span class="roster-count" id="rosterCount"></span>
+      <button class="btn btn-back" onclick="closeRosterModal()">취소</button>
+      <button class="btn btn-primary" onclick="applyRoster()">적용</button>
+    </div>
   </div>
 </div>
 
@@ -579,6 +653,182 @@ function renumber() {
 
 // Initial rows
 for (let i = 0; i < 5; i++) addRow();
+
+// ── 참석자 명단 (조직도 시트에서 불러오기) ──
+// 조직도&대체 업무 시트의 *_인원 탭(A: 이름, B: 역할)을 읽음. 인원 변경은 시트에서만 하면 됨.
+const ROSTER_SHEET_ID = '1chkSEnFSheStqwSrL0mtR8lgFz1_7bnpYPgVbNQgAfE';
+const ROSTER_TABS = [
+  { tab: '관리팀_인원', team: '관리팀' },
+  { tab: 'AS팀_인원',  team: 'AS팀'  },
+  { tab: '지원팀_인원', team: '지원팀' },
+];
+const ROSTER_KEY = 'hiq_training_attendees';   // 마지막 선택 명단 기억
+// 시트를 못 읽을 때만 쓰는 비상용 명단
+const ROSTER_FALLBACK = {
+  '관리팀': [['김찬우','센터장'],['이선제','지원팀 팀장'],['강동구','AS팀 팀장']],
+  'AS팀':  [['이대민','Technician'],['장균수','Technician'],['이덕수','Technician'],['이상민','Technician'],
+            ['곽연학','Technician'],['김지수','Technician'],['박준현','Technician'],['안정용','Technician'],
+            ['신준호','Technician'],['이동민','Technician'],['노우영','Technician'],['최승열','Technician']],
+  '지원팀': [['임성산','Parts'],['홍성균','Loan'],['노경호','Loan'],['노세진','Shipping & Packing']],
+};
+
+let roster = null;          // [{ team, members:[{name, role}] }]
+let rosterFromSheet = false;
+
+function gvizJsonp(sheetId, tab) {
+  return new Promise((resolve, reject) => {
+    const cb = '__rosterCb_' + Math.random().toString(36).slice(2);
+    const s = document.createElement('script');
+    const timer = setTimeout(() => { cleanup(); reject(new Error('timeout')); }, 8000);
+    function cleanup() { clearTimeout(timer); delete window[cb]; s.remove(); }
+    window[cb] = res => {
+      cleanup();
+      if (res && res.status === 'ok') resolve(res.table);
+      else reject(new Error('gviz error'));
+    };
+    s.onerror = () => { cleanup(); reject(new Error('load error')); };
+    s.src = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:json;responseHandler:${cb}&headers=1&sheet=${encodeURIComponent(tab)}`;
+    document.head.appendChild(s);
+  });
+}
+
+async function loadRoster() {
+  if (roster) return roster;
+  try {
+    const tables = await Promise.all(ROSTER_TABS.map(t => gvizJsonp(ROSTER_SHEET_ID, t.tab)));
+    roster = ROSTER_TABS.map((t, i) => ({
+      team: t.team,
+      members: (tables[i].rows || [])
+        .map(r => r.c || [])
+        .map(c => ({
+          name: String((c[0] && (c[0].f ?? c[0].v)) || '').trim(),
+          role: String((c[1] && (c[1].f ?? c[1].v)) || '').trim(),
+        }))
+        .filter(m => m.name && m.name !== '이름'),
+    }));
+    rosterFromSheet = true;
+  } catch (e) {
+    console.warn('명단 시트 로드 실패, 기본 명단 사용:', e);
+    roster = ROSTER_TABS.map(t => ({
+      team: t.team,
+      members: (ROSTER_FALLBACK[t.team] || []).map(([name, role]) => ({ name, role })),
+    }));
+    rosterFromSheet = false;
+  }
+  return roster;
+}
+
+function getTableRows() {
+  return Array.from(document.querySelectorAll('#attendeeBody tr')).map(tr => {
+    const v = Array.from(tr.querySelectorAll('td input')).map(i => i.value.trim());
+    return { name: v[0] || '', dept: v[1] || '', pos: v[2] || '', sig: v[3] || '' };
+  });
+}
+
+async function openRosterModal() {
+  const modal = document.getElementById('rosterModal');
+  const body  = document.getElementById('rosterBody');
+  body.textContent = '불러오는 중...';
+  modal.classList.add('show');
+
+  await loadRoster();
+  const allNames = new Set(roster.flatMap(g => g.members.map(m => m.name)));
+
+  // 체크 기준: 표에 이미 있는 명단 인원 → 없으면 지난번 선택 → 없으면 AS팀 전원
+  let checked = new Set(getTableRows().map(r => r.name).filter(n => allNames.has(n)));
+  if (!checked.size) {
+    try { checked = new Set(JSON.parse(localStorage.getItem(ROSTER_KEY) || '[]')); } catch (e) {}
+  }
+  if (!checked.size) {
+    const as = roster.find(g => g.team === 'AS팀');
+    if (as) as.members.forEach(m => checked.add(m.name));
+  }
+
+  body.innerHTML = '';
+  if (!rosterFromSheet) {
+    const n = document.createElement('div');
+    n.className = 'roster-notice';
+    n.textContent = '※ 조직도 시트를 불러오지 못해 기본 명단을 표시합니다.';
+    body.appendChild(n);
+  }
+  roster.forEach(g => {
+    if (!g.members.length) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'roster-team';
+
+    const head = document.createElement('label');
+    head.className = 'roster-team-head';
+    const all = document.createElement('input');
+    all.type = 'checkbox';
+    head.append(all, document.createTextNode(`${g.team} (${g.members.length}명)`));
+
+    const list = document.createElement('div');
+    list.className = 'roster-list';
+    g.members.forEach(m => {
+      const item = document.createElement('label');
+      item.className = 'roster-item';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = checked.has(m.name);
+      cb.dataset.name = m.name;
+      cb.dataset.team = g.team;
+      cb.dataset.role = m.role;
+      const small = document.createElement('small');
+      small.textContent = m.role;
+      item.append(cb, document.createTextNode(m.name), small);
+      list.appendChild(item);
+    });
+
+    const syncAll = () => {
+      const boxes = list.querySelectorAll('input');
+      const n = Array.from(boxes).filter(b => b.checked).length;
+      all.checked = n === boxes.length;
+      all.indeterminate = n > 0 && n < boxes.length;
+    };
+    all.addEventListener('change', () => {
+      list.querySelectorAll('input').forEach(b => b.checked = all.checked);
+      syncAll(); updateRosterCount();
+    });
+    list.addEventListener('change', () => { syncAll(); updateRosterCount(); });
+    syncAll();
+
+    wrap.append(head, list);
+    body.appendChild(wrap);
+  });
+  updateRosterCount();
+}
+
+function updateRosterCount() {
+  const n = document.querySelectorAll('#rosterBody .roster-list input:checked').length;
+  document.getElementById('rosterCount').textContent = `선택 ${n}명`;
+}
+
+function closeRosterModal() {
+  document.getElementById('rosterModal').classList.remove('show');
+}
+
+function applyRoster() {
+  const selected = Array.from(document.querySelectorAll('#rosterBody .roster-list input:checked'))
+    .map(b => ({ name: b.dataset.name, dept: b.dataset.team, pos: b.dataset.role }));
+  const allNames = new Set(roster.flatMap(g => g.members.map(m => m.name)));
+  const existing = getTableRows();
+  const byName = {};
+  existing.forEach(r => { if (r.name) byName[r.name] = r; });
+
+  // 명단 인원(기존 입력값 유지) + 명단에 없는 직접 입력 인원, 빈 행은 제거
+  const rows = selected.map(s => byName[s.name] || { ...s, sig: '' });
+  existing.forEach(r => { if (r.name && !allNames.has(r.name)) rows.push(r); });
+
+  document.getElementById('attendeeBody').innerHTML = '';
+  rowCount = 0;
+  if (rows.length) rows.forEach(r => addRow(r));
+  else for (let i = 0; i < 5; i++) addRow();
+
+  try { localStorage.setItem(ROSTER_KEY, JSON.stringify(selected.map(s => s.name))); } catch (e) {}
+  closeRosterModal();
+}
+
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeRosterModal(); });
 
 // ── PHOTOS ──
 const photos = [];
@@ -647,7 +897,7 @@ async function exportPDF() {
   // ── 1. UI 전용 요소 숨김 ──
   const toolbar       = document.querySelector('.toolbar');
   const delBtns       = document.querySelectorAll('.del-btn');
-  const addBtn        = document.querySelector('.add-row-btn');
+  const addBtn        = document.querySelector('.attendee-actions');
   const photoDropZone = document.getElementById('photoDropZone');
   const photoRemoves  = document.querySelectorAll('.photo-remove');
   const photoGrid     = document.getElementById('photoGrid');
