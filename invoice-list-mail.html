@@ -1395,6 +1395,16 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
       mailStatus.textContent = '';
       showMailInfo('메일 발송 요청을 보냈습니다. (받는 사람 수신함을 확인해주세요)');
+      // 메인 화면 '일일 필수업무' 위젯 자동 체크 (daily-tasks.js)
+      try {
+        var _dt = new Date(), _dtp = function (n) { return (n < 10 ? '0' : '') + n; };
+        var _dtk = 'hiq_dailytask_' + _dt.getFullYear() + '-' + _dtp(_dt.getMonth() + 1) + '-' + _dtp(_dt.getDate());
+        var _dto = JSON.parse(localStorage.getItem(_dtk) || '{}') || {};
+        if (!_dto.invoice) {
+          _dto.invoice = { at: _dtp(_dt.getHours()) + ':' + _dtp(_dt.getMinutes()), by: sessionStorage.getItem('userName') || '', auto: true };
+          localStorage.setItem(_dtk, JSON.stringify(_dto));
+        }
+      } catch (e) {}
     } catch (err){
       console.error(err);
       mailStatus.textContent = '';

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Version: 4.2.0 | Updated: 2026-08-07 | 리페어 코드·업무 팁 배너를 [업무용 검색기]로 통합, 머신 시리얼 조회기 추가 -->
+<!-- Version: 4.3.0 | Updated: 2026-12-03 | 일일 필수업무 체크 위젯 추가(통화요청·출고리스트·Nessoft·URC, 연차 연동 일일업무현황 알림) -->
 <html lang="ko">
 <head>
     <meta charset="UTF-8">
@@ -1544,6 +1544,11 @@
         <div id="closing-board"></div>
 
         <!-- ============================================ -->
+        <!-- 일일 필수업무 체크 (daily-tasks.js — 화면 오른쪽 고정 위젯) -->
+        <!-- ============================================ -->
+        <div id="daily-tasks"></div>
+
+        <!-- ============================================ -->
         <!-- 업무용 검색기 (통합) -->
         <!-- ============================================ -->
         <div class="searchhub-banner" onclick="goTeam('search-hub.html')">
@@ -2452,6 +2457,7 @@
     <script src="hiq-notification.js?v=4"></script>
     <script src="hiq-widget.js?v=1"></script>
     <script src="closing-board.js?v=2"></script>
+    <script src="daily-tasks.js?v=1"></script>
     <script>
     (function() {
         var today = new Date().toISOString().slice(0, 10);
