@@ -162,7 +162,7 @@
   <header>
     <div>
       <h1>🔎 수리 오류 검출</h1>
-      <div class="sub">주간마감 데이터 기준 · 부품/리페어코드 불일치 자동 탐지</div>
+      <div class="sub">주간마감 데이터 기준 (2026-06-23 이후 완료건) · 부품/리페어코드 불일치 자동 탐지</div>
     </div>
     <div class="btnrow">
       <button id="btnHome" class="ghost" onclick="location.href='index.html'">🏠 메인으로</button>
@@ -256,6 +256,10 @@ const STATUS_GID    = '1476601052';
 const STATUS_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyEsMLN8kbdA8VIyDNrU9xFhGoZJyZBCwBYyMX2RtpdETlIz9C5IQNETjN_BHGnZN2Q/exec';
 const CONFIG_GID    = 'YOUR_CONFIG_TAB_GID_HERE';   // 오류체크_설정 탭 gid로 교체
 
+// 데이터 검사 시작일: 이 날짜 이전 완료건은 이미 처리 완료된 것으로 보고 검사 대상에서 제외
+const DATA_START_DATE_STR = '2026-06-23';
+const DATA_START_DATE = new Date(DATA_START_DATE_STR + 'T00:00:00');
+
 const DEFAULT_FORBIDDEN_CODES = [10,12,75,95,99,103,112,144,158,172];
 const DEFAULT_PARTS_KEYWORDS  = ['교체','탑사이드','탑로터'];
 const DEFAULT_NOPARTS_KEYWORDS= ['이상없음','환불요청'];
@@ -341,7 +345,15 @@ function cellDate(row, idx){
     const m = v.match(/^Date\((\d+),(\d+),(\d+)/);
     if(m) return new Date(Number(m[1]), Number(m[2]), Number(m[3]));
   }
-  return null;
+  if(v instanceof Date) return new Date(v.getFullYear(), v.getMonth(), v.getDate());
+  // 날짜 형식이 아닌 텍스트 셀(예: 2026-06-23, 2026. 6. 23, 2026/06/23)도 해석
+  return parseDateText(cellText(row, idx));
+}
+function parseDateText(s){
+  if(!s) return null;
+  const m = String(s).match(/(\d{4})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})/);
+  if(!m) return null;
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
 }
 
 /* ============================== 메인 데이터 파싱 + 규칙 검사 ============================== */
@@ -370,6 +382,9 @@ async function loadMainData(){
     if(!r || !r.c) return;
     const id = cellText(r, idx.id);
     if(!id) return; // 빈 행 skip
+    const doneDateObj = cellDate(r, idx.doneDate) || cellDate(r, idx.fixedTime);
+    // 검사 시작일 이전 완료건은 제외 (날짜를 알 수 없는 행은 누락 방지를 위해 포함)
+    if(doneDateObj && doneDateObj < DATA_START_DATE) return;
     out.push({
       id,
       machine: cellText(r, idx.machine),
@@ -380,7 +395,7 @@ async function loadMainData(){
       manager: cellText(r, idx.manager),
       parts: cellText(r, idx.parts),
       doneDate: cellText(r, idx.doneDate) || cellText(r, idx.fixedTime),
-      doneDateObj: cellDate(r, idx.doneDate),
+      doneDateObj,
     });
   });
   mainRows = out;
@@ -524,9 +539,9 @@ function applyPeriod(){
 
   const info = document.getElementById('periodInfo');
   if(!fromVal && !toVal){
-    info.textContent = '전체 기간';
+    info.textContent = `전체 기간 (${DATA_START_DATE_STR} 이후)`;
   } else {
-    info.textContent = `${fromVal || '처음'} ~ ${toVal || '오늘'} · ${periodFindings.length}건`;
+    info.textContent = `${fromVal || DATA_START_DATE_STR} ~ ${toVal || '오늘'} · ${periodFindings.length}건`;
   }
 
   renderCards();
@@ -688,6 +703,10 @@ async function reloadAll(){
     document.getElementById('listArea').innerHTML = `<div class="err">데이터를 불러오지 못했습니다: ${esc(e.message)}</div>`;
   }
 }
+
+document.getElementById('fDateFrom').min = DATA_START_DATE_STR;
+document.getElementById('fDateTo').min = DATA_START_DATE_STR;
+document.getElementById('periodInfo').textContent = `전체 기간 (${DATA_START_DATE_STR} 이후)`;
 
 document.getElementById('btnRefresh').addEventListener('click', reloadAll);
 document.getElementById('fRule').addEventListener('change', renderList);
