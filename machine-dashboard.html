@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>머신 수량 현황 대시보드</title>
-    <!-- v2.4.1 | 완료율 게이지(모델 카드 숫자 제거) | Developer: DONGGU KANG -->
+    <!-- v2.5 | 테크니션 패널 하단 데일리 브리핑 요약 | Developer: DONGGU KANG -->
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
@@ -202,7 +202,7 @@
             font-size: 1.1em; font-weight: 700; color: #fff;
             text-align: center; margin-bottom: 12px;
         }
-        .tech-bar-list { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+        .tech-bar-list { display: flex; flex-direction: column; gap: 6px; }
 
         .tech-bar-item {
             display: grid;
@@ -301,6 +301,55 @@
             font-size: 0.75em; color: #e0e0e0;
         }
         .tooltip-model-row .t-count { font-weight: 700; color: #4a90e2; }
+
+        /* ===== 4. 데일리 브리핑 요약 (테크니션 패널 하단) ===== */
+        .brief-summary {
+            flex: 1; display: flex; flex-direction: column;
+            margin-top: 14px; padding-top: 14px; border-top: 1px solid #3a3a3a;
+        }
+        .brief-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+        .brief-title { font-size: 1.1em; font-weight: 700; color: #fff; }
+        .brief-link { font-size: 0.75em; color: #808080; text-decoration: none; }
+        .brief-link:hover { color: #4a90e2; }
+        .brief-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+        .brief-stat {
+            background: #34495e; border-radius: 8px; padding: 10px 8px; text-align: center;
+            border-top: 3px solid transparent;
+        }
+        .brief-stat.intake { border-top-color: #4a90e2; }
+        .brief-stat.eta { border-top-color: #e74c3c; }
+        .brief-stat.remain { border-top-color: #e67e22; }
+        .brief-stat-label { font-size: 0.75em; color: #b0b0b0; font-weight: 600; margin-bottom: 4px; }
+        .brief-stat-value { font-size: 1.8em; font-weight: 800; line-height: 1.1; }
+        .brief-stat.intake .brief-stat-value { color: #4a90e2; }
+        .brief-stat.eta .brief-stat-value { color: #e74c3c; }
+        .brief-stat.remain .brief-stat-value { color: #e67e22; }
+        .brief-stat-value .unit { font-size: 0.45em; font-weight: 600; color: #b0b0b0; margin-left: 2px; }
+        .brief-stat-value.empty { font-size: 1.1em; color: #808080 !important; padding: 6px 0; }
+        .brief-stat-sub { font-size: 0.7em; color: #808080; margin-top: 4px; }
+        .trend-up { color: #e74c3c; font-weight: 700; }
+        .trend-down { color: #2ecc71; font-weight: 700; }
+        .trend-same { color: #e67e22; font-weight: 700; }
+        .brief-chart-title {
+            font-size: 0.8em; font-weight: 600; color: #b0b0b0; margin-bottom: 6px;
+            display: flex; justify-content: space-between;
+        }
+        .brief-chart-title span { color: #808080; font-weight: 500; }
+        .brief-chart {
+            flex: 1; min-height: 130px;
+            display: flex; align-items: flex-end; gap: 10px;
+            background: rgba(255,255,255,0.02); border-radius: 8px; padding: 10px 10px 6px;
+        }
+        .brief-bar-col { flex: 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; }
+        .brief-bar-count { font-size: 0.85em; font-weight: 700; color: #b0b0b0; }
+        .brief-bar {
+            width: 70%; min-height: 4px; border-radius: 4px 4px 0 0;
+            background: rgba(74,144,226,0.35); transition: height 0.6s ease;
+        }
+        .brief-bar-date { font-size: 0.72em; color: #808080; white-space: nowrap; }
+        .brief-bar-col.today .brief-bar { background: #4a90e2; box-shadow: 0 0 10px rgba(74,144,226,0.4); }
+        .brief-bar-col.today .brief-bar-count { color: #4a90e2; }
+        .brief-bar-col.today .brief-bar-date { color: #4a90e2; font-weight: 700; }
 
         /* 반응형 */
         @media (max-width: 1200px) {
@@ -489,6 +538,33 @@
                         <div class="tech-legend-item"><div class="legend-dot high"></div>목표 달성</div>
                         <div class="tech-legend-item"><div class="legend-dot leave"></div>연차</div>
                         <div class="tech-legend-item"><div class="legend-dot overtime"></div>추가근로</div>
+                    </div>
+
+                    <!-- 데일리 브리핑 요약 -->
+                    <div class="brief-summary">
+                        <div class="brief-head">
+                            <span class="brief-title">📋 데일리 브리핑</span>
+                            <a href="https://donggukang09.github.io/hiqasc-platform/daily-briefing.html" class="brief-link">전체 보기 →</a>
+                        </div>
+                        <div class="brief-stats">
+                            <div class="brief-stat intake">
+                                <div class="brief-stat-label">오늘 입고</div>
+                                <div class="brief-stat-value" id="briefIntake">-</div>
+                                <div class="brief-stat-sub" id="briefIntakeTrend">&nbsp;</div>
+                            </div>
+                            <div class="brief-stat eta">
+                                <div class="brief-stat-label">완료 예상</div>
+                                <div class="brief-stat-value" id="briefEta">-</div>
+                                <div class="brief-stat-sub">데일리플랜 기준</div>
+                            </div>
+                            <div class="brief-stat remain">
+                                <div class="brief-stat-label">전일 잔여</div>
+                                <div class="brief-stat-value" id="briefRemain">-</div>
+                                <div class="brief-stat-sub">미수리 이월</div>
+                            </div>
+                        </div>
+                        <div class="brief-chart-title">최근 5일 입고 <span id="briefAvg"></span></div>
+                        <div class="brief-chart" id="briefChart"></div>
                     </div>
                 </div>
             </div>
@@ -958,11 +1034,107 @@
         }
 
         // ============================================
+        // 데일리 브리핑 요약 (daily-briefing.html과 같은 출처·계산)
+        //  - 오늘 입고 / 최근 5일: 주간입고 탭 AW(날짜)별 COUNT(X)
+        //  - 완료 예상: 데일리플랜 탭 오늘 날짜(A)의 G열
+        //  - 전일 잔여: 알림 탭 briefing 메시지(§ 구분)의 첫 값
+        // ============================================
+        const DAY_NAMES = ['일','월','화','수','목','금','토'];
+
+        function prevBusinessDay(d) {
+            const t = new Date(d);
+            t.setDate(t.getDate() - 1);
+            while (t.getDay() === 0 || t.getDay() === 6) t.setDate(t.getDate() - 1);
+            return t;
+        }
+
+        async function loadBriefingSummary() {
+            try {
+                const tenDaysAgo = new Date(today);
+                tenDaysAgo.setDate(tenDaysAgo.getDate() - 10);
+                const [intakeRes, etaRes, briefRes] = await Promise.all([
+                    loadGviz(TEAM_SHEET_IDS.main, '주간입고',
+                        `SELECT AW, COUNT(X) WHERE AW >= date '${formatDateStr(tenDaysAgo)}' GROUP BY AW ORDER BY AW`, 'cb_intake_m'),
+                    loadGviz(TEAM_SHEET_IDS.main, '데일리플랜',
+                        `SELECT G WHERE A = date '${todayStr}'`, 'cb_eta_m'),
+                    loadGviz(TEAM_SHEET_IDS.main, '알림',
+                        "SELECT C WHERE D = 'briefing' AND E = true", 'cb_brief_m')
+                ]);
+
+                // 입고량: 날짜별 맵
+                const intakeMap = {};
+                intakeRes.rows.forEach(row => {
+                    const d = normalizeDate(getRawValue(row, 0));
+                    if (d) intakeMap[d] = Number(getRawValue(row, 1)) || 0;
+                });
+
+                // 최근 5영업일 (오늘 포함, 주말 제외)
+                const days = [];
+                let t = new Date(today);
+                while (t.getDay() === 0 || t.getDay() === 6) t.setDate(t.getDate() - 1);
+                for (let i = 0; i < 5; i++) {
+                    const ds = formatDateStr(t);
+                    days.unshift({ date: ds, count: intakeMap[ds] || 0, label: `${t.getMonth()+1}/${t.getDate()}`, day: DAY_NAMES[t.getDay()] });
+                    t = prevBusinessDay(t);
+                }
+
+                const todayIntake = intakeMap[todayStr] || 0;
+                const yesterdayIntake = intakeMap[formatDateStr(prevBusinessDay(today))] || 0;
+                const diff = todayIntake - yesterdayIntake;
+                const avg5 = Math.round(days.reduce((a, d) => a + d.count, 0) / days.length);
+
+                // 완료 예상
+                let eta = '';
+                if (etaRes.rows.length > 0) {
+                    const val = getCellValue(etaRes.rows[0], 0);
+                    const tm = val.match(/(\d{1,2}):(\d{2})/);
+                    eta = tm ? `${String(tm[1]).padStart(2,'0')}:${tm[2]}` : val;
+                }
+
+                // 전일 잔여 (가장 최근 브리핑)
+                let remain = null;
+                if (briefRes.rows.length > 0) {
+                    const msg = getCellValue(briefRes.rows[briefRes.rows.length - 1], 0);
+                    if (msg) remain = parseInt(msg.split('§')[0]) || 0;
+                }
+
+                renderBriefingSummary({ todayIntake, diff, avg5, days, eta, remain });
+            } catch (e) {
+                console.error('브리핑 요약 로드 오류:', e);
+            }
+        }
+
+        function renderBriefingSummary({ todayIntake, diff, avg5, days, eta, remain }) {
+            document.getElementById('briefIntake').innerHTML = `${todayIntake.toLocaleString()}<span class="unit">대</span>`;
+            const trendEl = document.getElementById('briefIntakeTrend');
+            if (diff > 0) trendEl.innerHTML = `전일 대비 <span class="trend-up">▲ ${diff}</span>`;
+            else if (diff < 0) trendEl.innerHTML = `전일 대비 <span class="trend-down">▼ ${Math.abs(diff)}</span>`;
+            else trendEl.innerHTML = `전일 대비 <span class="trend-same">― 동일</span>`;
+
+            const etaEl = document.getElementById('briefEta');
+            etaEl.textContent = eta || '미입력';
+            etaEl.classList.toggle('empty', !eta);
+
+            const remainEl = document.getElementById('briefRemain');
+            if (remain === null) { remainEl.textContent = '미입력'; remainEl.classList.add('empty'); }
+            else { remainEl.innerHTML = `${remain.toLocaleString()}<span class="unit">대</span>`; remainEl.classList.remove('empty'); }
+
+            document.getElementById('briefAvg').textContent = `5일 평균 ${avg5}대`;
+            const max = Math.max(...days.map(d => d.count), 1);
+            document.getElementById('briefChart').innerHTML = days.map(d => `
+                <div class="brief-bar-col${d.date === todayStr ? ' today' : ''}">
+                    <span class="brief-bar-count">${d.count}</span>
+                    <div class="brief-bar" style="height:${Math.round((d.count / max) * 75)}%"></div>
+                    <span class="brief-bar-date">${d.label} (${d.day})</span>
+                </div>`).join('');
+        }
+
+        // ============================================
         // 초기화
         // ============================================
         async function init() {
-            // 팀 데이터 먼저 로드 (연차/추가근로 정보 필요)
-            await loadTeamData();
+            // 팀 데이터 + 브리핑 요약 먼저 로드 (연차/추가근로 정보 필요)
+            await Promise.all([loadTeamData(), loadBriefingSummary()]);
             // 그 다음 머신 수량 데이터 로드
             await loadData();
         }
