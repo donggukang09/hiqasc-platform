@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>머신 수량 현황 대시보드</title>
-    <!-- v2.3 | MILK DEVICE 라인 추가, gviz headers=1 고정 | Developer: DONGGU KANG -->
+    <!-- v2.4 | 완료율 게이지(모델·라인·전체) | Developer: DONGGU KANG -->
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
@@ -161,7 +161,34 @@
             background: rgba(255,255,255,0.05);
             padding: 8px 4px; border-radius: 6px; text-align: center;
             border: 1px solid transparent; transition: all 0.2s;
+            position: relative; overflow: hidden;
         }
+        .model-card > *:not(.model-gauge) { position: relative; z-index: 1; }
+        /* 완료율 게이지 (카드 배경을 왼쪽부터 채움) */
+        .model-gauge {
+            position: absolute; left: 0; top: 0; bottom: 0; z-index: 0;
+            background: linear-gradient(90deg, rgba(46,204,113,0.15), rgba(46,204,113,0.35));
+            transition: width 0.6s ease;
+        }
+        .model-gauge::after {
+            content: ''; position: absolute; left: 0; right: 0; bottom: 0;
+            height: 3px; background: #2ecc71;
+        }
+        .model-pct { font-size: 0.7em; font-weight: 600; color: #2ecc71; margin-top: 2px; }
+        .model-pct.zero { color: #808080; }
+
+        /* 라인·전체 진행 바 */
+        .progress-wrap { width: 100%; margin: 0 0 10px; }
+        .progress-track { height: 8px; background: rgba(0,0,0,0.25); border-radius: 4px; overflow: hidden; }
+        .progress-fill {
+            height: 100%; border-radius: 4px; transition: width 0.6s ease;
+            background: linear-gradient(90deg, #27ae60, #2ecc71);
+        }
+        .progress-text { font-size: 0.75em; color: #b0b0b0; margin-top: 4px; text-align: right; }
+        .total-count .progress-wrap { width: 85%; margin: 10px 0 0; }
+        .total-count .progress-track { height: 10px; }
+        .total-count .progress-fill { background: #fff; }
+        .total-count .progress-text { color: rgba(255,255,255,0.9); text-align: center; font-weight: 600; }
         .model-card:hover { background: rgba(255,255,255,0.1); border-color: #4a90e2; }
         .model-name { font-size: 0.85em; color: #b0b0b0; margin-bottom: 4px; }
         .model-count { font-size: 1.4em; font-weight: bold; color: #4a90e2; }
@@ -689,47 +716,84 @@
             const remainingResult = processData(remainingData);
             const technicianStats = processTechnicianData(filteredCompleteData);
 
-            displayPanel('complete', completeResult.stats, completeResult.totalCount);
-            displayPanel('remaining', remainingResult.stats, remainingResult.totalCount);
+            // 완료율 계산용: 모델별 완료/잔여를 양쪽 패널이 함께 참조
+            const progressCtx = {
+                done: completeResult.stats, rem: remainingResult.stats,
+                doneTotal: completeResult.totalCount, remTotal: remainingResult.totalCount
+            };
+            displayPanel('complete', completeResult.stats, completeResult.totalCount, progressCtx);
+            displayPanel('remaining', remainingResult.stats, remainingResult.totalCount, progressCtx);
             displayTechBarChart(technicianStats);
         }
 
-        function displayPanel(prefix, stats, totalCount) {
-            document.getElementById(`${prefix}TotalCount`).textContent = totalCount.toLocaleString();
-            const originalCount = Object.values(stats.ORIGINAL).reduce((a, b) => a + b, 0);
-            document.getElementById(`${prefix}OriginalCount`).textContent = `${originalCount.toLocaleString()}대`;
-            displayModels(`${prefix}OriginalModels`, stats.ORIGINAL);
-            const vertuoCount = Object.values(stats.VERTUO).reduce((a, b) => a + b, 0);
-            document.getElementById(`${prefix}VertuoCount`).textContent = `${vertuoCount.toLocaleString()}대`;
-            displayModels(`${prefix}VertuoModels`, stats.VERTUO);
-            const b2bCount = Object.values(stats.B2B).reduce((a, b) => a + b, 0);
-            document.getElementById(`${prefix}B2bCount`).textContent = `${b2bCount.toLocaleString()}대`;
-            displayModels(`${prefix}B2bModels`, stats.B2B);
-            const b2bSection = document.getElementById(`${prefix}B2bSection`);
-            if (b2bCount === 0) b2bSection.classList.add('hidden');
-            else b2bSection.classList.remove('hidden');
-            const milkCount = Object.values(stats.MILK).reduce((a, b) => a + b, 0);
-            document.getElementById(`${prefix}MilkCount`).textContent = `${milkCount.toLocaleString()}대`;
-            displayModels(`${prefix}MilkModels`, stats.MILK);
-            const milkSection = document.getElementById(`${prefix}MilkSection`);
-            if (milkCount === 0) milkSection.classList.add('hidden');
-            else milkSection.classList.remove('hidden');
-            const otherCount = Object.values(stats.OTHER).reduce((a, b) => a + b, 0);
-            document.getElementById(`${prefix}OtherCount`).textContent = `${otherCount.toLocaleString()}대`;
-            displayModels(`${prefix}OtherModels`, stats.OTHER);
-            const otherSection = document.getElementById(`${prefix}OtherSection`);
-            if (otherCount === 0) otherSection.classList.add('hidden');
-            else otherSection.classList.remove('hidden');
+        const LINE_SECTIONS = [
+            { key: 'ORIGINAL', id: 'Original', hideEmpty: false },
+            { key: 'VERTUO',   id: 'Vertuo',   hideEmpty: false },
+            { key: 'B2B',      id: 'B2b',      hideEmpty: true },
+            { key: 'MILK',     id: 'Milk',     hideEmpty: true },
+            { key: 'OTHER',    id: 'Other',    hideEmpty: true }
+        ];
+
+        function sumValues(obj) {
+            return Object.values(obj || {}).reduce((a, b) => a + b, 0);
         }
 
-        function displayModels(containerId, models) {
+        // 완료율(%) — 다 끝나기 전엔 100%로 반올림되지 않도록 내림
+        function calcPct(done, all) {
+            return all > 0 ? Math.floor((done / all) * 100) : 0;
+        }
+
+        // 진행 바 생성/갱신 (kind: 'total' = 총 수량 박스, 'section' = 라인 섹션)
+        function renderProgress(container, done, all, kind) {
+            let wrap = container.querySelector(':scope > .progress-wrap');
+            if (!wrap) {
+                wrap = document.createElement('div');
+                wrap.className = 'progress-wrap';
+                wrap.innerHTML = '<div class="progress-track"><div class="progress-fill"></div></div><div class="progress-text"></div>';
+                if (kind === 'section') container.querySelector('.section-header').after(wrap);
+                else container.appendChild(wrap);
+            }
+            const pct = calcPct(done, all);
+            wrap.querySelector('.progress-fill').style.width = `${pct}%`;
+            wrap.querySelector('.progress-text').textContent =
+                all > 0 ? `완료율 ${pct}% · 완료 ${done.toLocaleString()} / 전체 ${all.toLocaleString()}` : '';
+        }
+
+        function displayPanel(prefix, stats, totalCount, ctx) {
+            document.getElementById(`${prefix}TotalCount`).textContent = totalCount.toLocaleString();
+            renderProgress(document.querySelector(`.panel.${prefix} .total-count`),
+                ctx.doneTotal, ctx.doneTotal + ctx.remTotal, 'total');
+
+            LINE_SECTIONS.forEach(({ key, id, hideEmpty }) => {
+                const count = sumValues(stats[key]);
+                document.getElementById(`${prefix}${id}Count`).textContent = `${count.toLocaleString()}대`;
+                displayModels(`${prefix}${id}Models`, stats[key], ctx.done[key], ctx.rem[key]);
+
+                const section = document.getElementById(`${prefix}${id}Models`).closest('.section');
+                const lineDone = sumValues(ctx.done[key]);
+                const lineRem = sumValues(ctx.rem[key]);
+                renderProgress(section, lineDone, lineDone + lineRem, 'section');
+                if (hideEmpty) section.classList.toggle('hidden', count === 0);
+            });
+        }
+
+        function displayModels(containerId, models, doneMap, remMap) {
             const container = document.getElementById(containerId);
             container.innerHTML = '';
             const sortedModels = Object.entries(models).sort((a, b) => a[0].localeCompare(b[0]));
             sortedModels.forEach(([model, count]) => {
+                const done = (doneMap && doneMap[model]) || 0;
+                const rem = (remMap && remMap[model]) || 0;
+                const all = done + rem;
+                const pct = calcPct(done, all);
                 const card = document.createElement('div');
                 card.className = 'model-card';
-                card.innerHTML = `<div class="model-name">${model}</div><div class="model-count">${count.toLocaleString()}</div>`;
+                card.title = `완료 ${done} / 잔여 ${rem} / 전체 ${all}`;
+                card.innerHTML = `
+                    <div class="model-gauge" style="width:${pct}%"></div>
+                    <div class="model-name">${model}</div>
+                    <div class="model-count">${count.toLocaleString()}</div>
+                    <div class="model-pct${pct === 0 ? ' zero' : ''}">${pct}% · ${done}/${all}</div>`;
                 container.appendChild(card);
             });
             if (sortedModels.length === 0) {
