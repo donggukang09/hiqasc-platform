@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>머신 수량 현황 대시보드</title>
-    <!-- v2.2 | Vertuo Creatista(GCV5) VERTUO 집계 | Developer: DONGGU KANG -->
+    <!-- v2.3 | MILK DEVICE 라인 추가, gviz headers=1 고정 | Developer: DONGGU KANG -->
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
@@ -144,6 +144,7 @@
         .section.original .section-title { color: #3498db; }
         .section.vertuo .section-title { color: #9b59b6; }
         .section.b2b .section-title { color: #1abc9c; }
+        .section.milk .section-title { color: #f1c40f; }
         .section.other .section-title { color: #e67e22; }
         .section-count {
             font-size: 1em; font-weight: bold;
@@ -392,6 +393,13 @@
                         </div>
                         <div class="models-grid" id="completeB2bModels"></div>
                     </div>
+                    <div class="section milk" id="completeMilkSection">
+                        <div class="section-header">
+                            <h3 class="section-title">MILK DEVICE</h3>
+                            <span class="section-count" id="completeMilkCount">0대</span>
+                        </div>
+                        <div class="models-grid" id="completeMilkModels"></div>
+                    </div>
                     <div class="section other" id="completeOtherSection">
                         <div class="section-header">
                             <h3 class="section-title">OTHER</h3>
@@ -430,6 +438,13 @@
                             <span class="section-count" id="remainingB2bCount">0대</span>
                         </div>
                         <div class="models-grid" id="remainingB2bModels"></div>
+                    </div>
+                    <div class="section milk" id="remainingMilkSection">
+                        <div class="section-header">
+                            <h3 class="section-title">MILK DEVICE</h3>
+                            <span class="section-count" id="remainingMilkCount">0대</span>
+                        </div>
+                        <div class="models-grid" id="remainingMilkModels"></div>
                     </div>
                     <div class="section other" id="remainingOtherSection">
                         <div class="section-header">
@@ -546,9 +561,9 @@
         // ============================================
         async function loadData() {
             try {
-                const completeUrl = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&sheet=${COMPLETE_SHEET_NAME}&_=${cache}`;
-                const remainingUrl = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&sheet=${REMAINING_SHEET_NAME}&_=${cache}`;
-                const modelUrl = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&sheet=${MODEL_SHEET_NAME}&_=${cache}`;
+                const completeUrl = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&headers=1&sheet=${COMPLETE_SHEET_NAME}&_=${cache}`;
+                const remainingUrl = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&headers=1&sheet=${REMAINING_SHEET_NAME}&_=${cache}`;
+                const modelUrl = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&headers=1&sheet=${MODEL_SHEET_NAME}&_=${cache}`;
 
                 const [completeResponse, remainingResponse, modelResponse] = await Promise.all([
                     fetch(completeUrl),
@@ -589,18 +604,25 @@
             let dataStartRow = 0;
             if (isModelSheet) {
                 cols = ['International Machine ID', 'model line', 'model'];
-                dataStartRow = 1;
+                dataStartRow = 0; // headers=1 이므로 헤더는 rows에 포함되지 않음
             } else {
                 cols = json.table.cols.map(col => col.label);
                 dataStartRow = 0;
             }
             return rows.slice(dataStartRow).map(row => {
                 const obj = {};
-                row.c.forEach((cell, idx) => {
+                (row.c || []).forEach((cell, idx) => {
                     obj[cols[idx]] = cell ? cell.v : null;
                 });
                 return obj;
             });
+        }
+
+        // 시트의 model line 값을 내부 키로 변환 (대소문자/공백 무시)
+        function normalizeLine(val) {
+            const v = String(val || '').trim().toUpperCase().replace(/\s+/g, ' ');
+            if (v === 'MILK DEVICE' || v === 'MILK') return 'MILK';
+            return v;
         }
 
         function getModelInfo(machineId) {
@@ -608,7 +630,7 @@
             const modelInfo = MODEL_DATABASE.find(m => String(m['International Machine ID']).trim() === searchId);
             if (modelInfo) {
                 const modelName = modelInfo['model'];
-                const line = modelInfo['model line'];
+                const line = normalizeLine(modelInfo['model line']);
                 if (EXCLUDED_MODELS.includes(modelName)) return { line: 'OTHER', model: searchId };
                 return { line: line, model: modelName };
             }
@@ -616,7 +638,7 @@
         }
 
         function processData(data) {
-            const stats = { ORIGINAL: {}, VERTUO: {}, B2B: {}, OTHER: {} };
+            const stats = { ORIGINAL: {}, VERTUO: {}, B2B: {}, MILK: {}, OTHER: {} };
             let totalCount = 0;
             data.forEach((row) => {
                 const machineId = row['International Machine ID'];
@@ -628,7 +650,7 @@
                 const modelInfo = getModelInfo(machineId);
                 const line = modelInfo.line;
                 const modelName = modelInfo.model;
-                if (line === 'ORIGINAL' || line === 'VERTUO' || line === 'B2B') {
+                if (line === 'ORIGINAL' || line === 'VERTUO' || line === 'B2B' || line === 'MILK') {
                     stats[line][modelName] = (stats[line][modelName] || 0) + 1;
                     totalCount += 1;
                 } else {
@@ -645,7 +667,7 @@
                 const machineId = row['International Machine ID'];
                 if (!techName || !machineId) return;
                 if (!techStats[techName]) {
-                    techStats[techName] = { total: 0, original: 0, vertuo: 0, b2b: 0, models: {} };
+                    techStats[techName] = { total: 0, original: 0, vertuo: 0, b2b: 0, milk: 0, models: {} };
                 }
                 const modelInfo = getModelInfo(machineId);
                 const line = modelInfo.line;
@@ -654,6 +676,7 @@
                 if (line === 'ORIGINAL') techStats[techName].original++;
                 else if (line === 'VERTUO') techStats[techName].vertuo++;
                 else if (line === 'B2B') techStats[techName].b2b++;
+                else if (line === 'MILK') techStats[techName].milk++;
                 if (!techStats[techName].models[modelName]) techStats[techName].models[modelName] = 0;
                 techStats[techName].models[modelName]++;
             });
@@ -685,6 +708,12 @@
             const b2bSection = document.getElementById(`${prefix}B2bSection`);
             if (b2bCount === 0) b2bSection.classList.add('hidden');
             else b2bSection.classList.remove('hidden');
+            const milkCount = Object.values(stats.MILK).reduce((a, b) => a + b, 0);
+            document.getElementById(`${prefix}MilkCount`).textContent = `${milkCount.toLocaleString()}대`;
+            displayModels(`${prefix}MilkModels`, stats.MILK);
+            const milkSection = document.getElementById(`${prefix}MilkSection`);
+            if (milkCount === 0) milkSection.classList.add('hidden');
+            else milkSection.classList.remove('hidden');
             const otherCount = Object.values(stats.OTHER).reduce((a, b) => a + b, 0);
             document.getElementById(`${prefix}OtherCount`).textContent = `${otherCount.toLocaleString()}대`;
             displayModels(`${prefix}OtherModels`, stats.OTHER);
