@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>머신 수량 현황 대시보드</title>
-    <!-- v2.1 | B2B 라인 추가 | Developer: DONGGU KANG -->
+    <!-- v2.2 | Vertuo Creatista(GCV5) VERTUO 집계 | Developer: DONGGU KANG -->
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
@@ -475,7 +475,7 @@
         const cache = Date.now();
 
         let MODEL_DATABASE = [];
-        const EXCLUDED_MODELS = ['Vertuo Creatista'];
+        const EXCLUDED_MODELS = []; // Vertuo Creatista(GCV5) 제외 해제 → VERTUO로 집계
 
         // 테크니션 바그래프에서 제외할 인원
         const EXCLUDED_TECHS = ['이선제', '김태정', '김찬우', '노경호', '홍성균', '임성산', '박학림', '노세진'];
