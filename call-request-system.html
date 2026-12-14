@@ -572,14 +572,20 @@
                 </div>
             </div>
 
+            <div class="option-row" id="srcPwRow" style="display:none;">
+                <label style="cursor:default;">🔒 2번 파일 비밀번호</label>
+                <input type="password" id="srcPwInput" class="pw-field" placeholder="최초 1회만 입력" autocomplete="off">
+                <span class="hint" style="margin-top:0;">한 번 맞게 입력하면 이 PC에 저장되어 다음부터는 자동으로 풀립니다.</span>
+            </div>
+
             <button class="process-button" id="processButton" disabled>
                 자동 처리 시작
             </button>
 
             <div class="option-row">
-                <label>
-                    <input type="checkbox" id="pwEnable">
-                    다운로드/첨부 파일에 비밀번호 설정 (엑셀 열기 암호)
+                <label style="cursor:default;">
+                    <input type="checkbox" id="pwEnable" checked style="display:none;">
+                    🔒 다운로드/첨부 파일에 비밀번호가 자동으로 걸립니다
                 </label>
                 <input type="password" id="pwInput" class="pw-field" placeholder="비밀번호 (4자 이상)" style="display:none;">
                 <input type="password" id="pwConfirm" class="pw-field" placeholder="비밀번호 확인" style="display:none;">
@@ -1359,6 +1365,204 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 </script>
 
 <script>
+/*!
+ * MS-OFFCRYPTO 복호화 (ECMA-376 Agile + Standard) — 암호 걸린 xlsx를 브라우저에서 바로 풀기.
+ * Web Crypto API만 사용. 파일은 PC 밖으로 나가지 않음.
+ * Exposes: window.OfficeDecrypt.isEncrypted(buf) / decrypt(buf, password) -> Promise<ArrayBuffer>
+ */
+(function (global) {
+  'use strict';
+  var subtle = global.crypto.subtle;
+  var CFB_SIG = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+
+  function isEncrypted(buf) {
+    var u = new Uint8Array(buf, 0, Math.min(8, buf.byteLength));
+    if (u.length < 8) return false;
+    for (var i = 0; i < 8; i++) if (u[i] !== CFB_SIG[i]) return false;
+    return true;
+  }
+
+  // ---------- CFB(OLE) 리더: 루트의 스트림만 이름으로 꺼냄 ----------
+  function readCfb(buf) {
+    var u = new Uint8Array(buf);
+    var dv = new DataView(buf);
+    var secSize = 1 << dv.getUint16(0x1E, true);
+    var miniSize = 1 << dv.getUint16(0x20, true);
+    var numFat = dv.getUint32(0x2C, true);
+    var dirStart = dv.getUint32(0x30, true);
+    var miniCutoff = dv.getUint32(0x38, true);
+    var miniFatStart = dv.getUint32(0x3C, true);
+    var difatStart = dv.getUint32(0x44, true);
+    var numDifat = dv.getUint32(0x48, true);
+    function secOff(s) { return (s + 1) * secSize; }
+
+    var fatSecs = [];
+    for (var i = 0; i < 109 && fatSecs.length < numFat; i++) fatSecs.push(dv.getUint32(0x4C + i * 4, true));
+    var d = difatStart, per = secSize / 4 - 1;
+    for (var k = 0; k < numDifat && d < 0xFFFFFFFA; k++) {
+      for (var j = 0; j < per && fatSecs.length < numFat; j++) fatSecs.push(dv.getUint32(secOff(d) + j * 4, true));
+      d = dv.getUint32(secOff(d) + per * 4, true);
+    }
+    var fat = [];
+    fatSecs.forEach(function (s) { for (var q = 0; q < secSize / 4; q++) fat.push(dv.getUint32(secOff(s) + q * 4, true)); });
+
+    function chain(start, table) {
+      var out = [], s = start, guard = 0;
+      while (s < 0xFFFFFFFA && guard++ < 10000000) { out.push(s); s = table[s]; }
+      return out;
+    }
+    function readBig(start, size) {
+      var secs = chain(start, fat), out = new Uint8Array(secs.length * secSize);
+      secs.forEach(function (s, idx) { out.set(u.subarray(secOff(s), secOff(s) + secSize), idx * secSize); });
+      return out.subarray(0, size);
+    }
+
+    var dirBytes = readBig(dirStart, chain(dirStart, fat).length * secSize);
+    var entries = [];
+    for (var off = 0; off + 128 <= dirBytes.length; off += 128) {
+      var nameLen = dirBytes[off + 0x40] | (dirBytes[off + 0x41] << 8);
+      var name = '';
+      for (var c = 0; c + 2 < nameLen; c += 2) name += String.fromCharCode(dirBytes[off + c] | (dirBytes[off + c + 1] << 8));
+      var edv = new DataView(dirBytes.buffer, dirBytes.byteOffset + off, 128);
+      entries.push({ name: name, type: dirBytes[off + 0x42], start: edv.getUint32(0x74, true), size: edv.getUint32(0x78, true) });
+    }
+    var root = entries[0];
+    var miniStream = null, miniFat = null;
+
+    function getStream(name) {
+      var e = entries.filter(function (x) { return x.type === 2 && x.name === name; })[0];
+      if (!e) throw new Error('암호 파일 구조에서 ' + name + ' 스트림을 찾지 못했습니다.');
+      if (e.size >= miniCutoff) return readBig(e.start, e.size);
+      if (!miniStream) {
+        miniStream = readBig(root.start, root.size);
+        var mf = readBig(miniFatStart, chain(miniFatStart, fat).length * secSize);
+        var mdv = new DataView(mf.buffer, mf.byteOffset, mf.byteLength);
+        miniFat = [];
+        for (var p = 0; p < mf.length / 4; p++) miniFat.push(mdv.getUint32(p * 4, true));
+      }
+      var ms = chain(e.start, miniFat), out = new Uint8Array(ms.length * miniSize);
+      ms.forEach(function (s, idx) { out.set(miniStream.subarray(s * miniSize, (s + 1) * miniSize), idx * miniSize); });
+      return out.subarray(0, e.size);
+    }
+    return { getStream: getStream };
+  }
+
+  // ---------- 공통 유틸 ----------
+  function concat(arrs) {
+    var n = 0; arrs.forEach(function (a) { n += a.length; });
+    var o = new Uint8Array(n), p = 0;
+    arrs.forEach(function (a) { o.set(a, p); p += a.length; });
+    return o;
+  }
+  function le32(n) { var b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, n >>> 0, true); return b; }
+  function utf16le(s) { var b = new Uint8Array(s.length * 2); for (var i = 0; i < s.length; i++) { var c = s.charCodeAt(i); b[i * 2] = c & 255; b[i * 2 + 1] = c >> 8; } return b; }
+  function b64(s) { var bin = atob(s), o = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) o[i] = bin.charCodeAt(i); return o; }
+  function fit(buf, n, fill) { if (buf.length >= n) return buf.slice(0, n); var o = new Uint8Array(n).fill(fill); o.set(buf); return o; }
+  function eq(a, b) { if (a.length !== b.length) return false; for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
+  function hashName(h) { h = (h || 'SHA1').toUpperCase().replace('-', ''); return { SHA1: 'SHA-1', SHA256: 'SHA-256', SHA384: 'SHA-384', SHA512: 'SHA-512' }[h] || 'SHA-1'; }
+  async function digest(alg) { var parts = Array.prototype.slice.call(arguments, 1); return new Uint8Array(await subtle.digest(alg, concat(parts))); }
+
+  // AES-CBC 복호화 (패딩 없음). Web Crypto는 PKCS7 패딩을 요구하므로
+  // 마지막 블록 뒤에 "패딩 블록의 암호문"을 하나 붙여서 복호화하면 정확히 원문만 나옴.
+  async function aesCbcDecryptNoPad(keyBytes, iv, data) {
+    var key = await subtle.importKey('raw', keyBytes, { name: 'AES-CBC' }, false, ['encrypt', 'decrypt']);
+    var last = data.length >= 16 ? data.slice(data.length - 16) : iv;
+    var padBlock = new Uint8Array(await subtle.encrypt({ name: 'AES-CBC', iv: last }, key, new Uint8Array(0)));
+    var plain = await subtle.decrypt({ name: 'AES-CBC', iv: iv }, key, concat([data, padBlock.subarray(0, 16)]));
+    return new Uint8Array(plain);
+  }
+
+  // ---------- Agile (Excel 2010 이후 기본) ----------
+  async function decryptAgile(info, pkg, password) {
+    var xml = new TextDecoder('utf-8').decode(info.subarray(8));
+    var doc = new DOMParser().parseFromString(xml, 'application/xml');
+    var kd = doc.getElementsByTagNameNS('*', 'keyData')[0];
+    var ek = doc.getElementsByTagNameNS('*', 'encryptedKey')[0];
+    if (!kd || !ek) throw new Error('지원하지 않는 암호 형식입니다.');
+    var A = function (el, n) { return el.getAttribute(n); };
+
+    var hAlg = hashName(A(ek, 'hashAlgorithm'));
+    var salt = b64(A(ek, 'saltValue'));
+    var spin = parseInt(A(ek, 'spinCount'), 10);
+    var keyBytes = parseInt(A(ek, 'keyBits'), 10) / 8;
+    var blockSize = parseInt(A(ek, 'blockSize') || '16', 10);
+
+    var h = await digest(hAlg, salt, utf16le(password));
+    for (var i = 0; i < spin; i++) h = await digest(hAlg, le32(i), h);
+
+    async function keyFor(blk) { return fit(await digest(hAlg, h, new Uint8Array(blk)), keyBytes, 0x36); }
+    var iv = fit(salt, blockSize, 0x36);
+
+    var vIn = await aesCbcDecryptNoPad(await keyFor([0xfe, 0xa7, 0xd2, 0x76, 0x3b, 0x4b, 0x9e, 0x79]), iv, b64(A(ek, 'encryptedVerifierHashInput')));
+    var vHash = await aesCbcDecryptNoPad(await keyFor([0xd7, 0xaa, 0x0f, 0x6d, 0x30, 0x61, 0x34, 0x4e]), iv, b64(A(ek, 'encryptedVerifierHashValue')));
+    var calc = await digest(hAlg, vIn.subarray(0, parseInt(A(ek, 'saltSize') || salt.length, 10)));
+    if (!eq(calc, vHash.subarray(0, calc.length))) { var err = new Error('WRONG_PASSWORD'); err.code = 'WRONG_PASSWORD'; throw err; }
+
+    var secret = (await aesCbcDecryptNoPad(await keyFor([0x14, 0x6e, 0x0b, 0xe7, 0xab, 0xac, 0xd0, 0xd6]), iv, b64(A(ek, 'encryptedKeyValue')))).subarray(0, parseInt(A(kd, 'keyBits'), 10) / 8);
+
+    var kdAlg = hashName(A(kd, 'hashAlgorithm'));
+    var kdSalt = b64(A(kd, 'saltValue'));
+    var kdBlock = parseInt(A(kd, 'blockSize') || '16', 10);
+    var total = new DataView(pkg.buffer, pkg.byteOffset, 8).getUint32(0, true);
+    var body = pkg.subarray(8), SEG = 4096, parts = [];
+    for (var s = 0, idx = 0; s < body.length; s += SEG, idx++) {
+      var seg = body.subarray(s, Math.min(s + SEG, body.length));
+      if (seg.length % 16) seg = fit(seg, seg.length + (16 - seg.length % 16), 0);
+      var segIv = fit(await digest(kdAlg, kdSalt, le32(idx)), kdBlock, 0x36);
+      parts.push(await aesCbcDecryptNoPad(secret, segIv, seg));
+    }
+    return concat(parts).slice(0, total).buffer;
+  }
+
+  // ---------- Standard (구버전 / 일부 프로그램이 저장한 파일) ----------
+  async function decryptStandard(info, pkg, password) {
+    var dv = new DataView(info.buffer, info.byteOffset, info.byteLength);
+    var hdrSize = dv.getUint32(8, true);
+    var keySize = dv.getUint32(12 + 16, true) / 8 || 16;
+    var v = 12 + hdrSize;
+    var saltSize = dv.getUint32(v, true);
+    var salt = info.slice(v + 4, v + 4 + saltSize);
+    var encVerifier = info.slice(v + 4 + saltSize, v + 20 + saltSize);
+    var encVerifierHash = info.slice(v + 24 + saltSize, v + 24 + saltSize + 32);
+
+    var h = await digest('SHA-1', salt, utf16le(password));
+    for (var i = 0; i < 50000; i++) h = await digest('SHA-1', le32(i), h);
+    h = await digest('SHA-1', h, le32(0));
+    var b1 = new Uint8Array(64).fill(0x36), b2 = new Uint8Array(64).fill(0x5c);
+    for (var j = 0; j < h.length; j++) { b1[j] ^= h[j]; b2[j] ^= h[j]; }
+    var key = concat([await digest('SHA-1', b1), await digest('SHA-1', b2)]).slice(0, keySize);
+
+    async function ecbDecrypt(data) { // ECB = CBC(iv=0) 결과에 이전 암호블록 XOR
+      var p = await aesCbcDecryptNoPad(key, new Uint8Array(16), data);
+      for (var k = 16; k < p.length; k++) p[k] ^= data[k - 16];
+      return p;
+    }
+    var verifier = await ecbDecrypt(encVerifier);
+    var vh = await ecbDecrypt(encVerifierHash);
+    if (!eq(await digest('SHA-1', verifier), vh.subarray(0, 20))) { var err = new Error('WRONG_PASSWORD'); err.code = 'WRONG_PASSWORD'; throw err; }
+
+    var total = new DataView(pkg.buffer, pkg.byteOffset, 8).getUint32(0, true);
+    var body = pkg.subarray(8);
+    if (body.length % 16) body = fit(body, body.length + (16 - body.length % 16), 0);
+    return (await ecbDecrypt(body)).slice(0, total).buffer;
+  }
+
+  async function decrypt(buf, password) {
+    var cfb;
+    try { cfb = readCfb(buf); } catch (e) { throw new Error('파일 구조를 읽지 못했습니다. (.xls 구버전 파일이면 xlsx로 저장해서 올려주세요)'); }
+    var info = cfb.getStream('EncryptionInfo');
+    var pkg = cfb.getStream('EncryptedPackage');
+    var major = info[0] | (info[1] << 8), minor = info[2] | (info[3] << 8);
+    if (major === 4 && minor === 4) return decryptAgile(info, pkg, password);
+    if ((major === 3 || major === 4) && minor === 2) return decryptStandard(info, pkg, password);
+    throw new Error('지원하지 않는 암호 형식입니다. (버전 ' + major + '.' + minor + ')');
+  }
+
+  global.OfficeDecrypt = { isEncrypted: isEncrypted, decrypt: decrypt };
+})(window);
+</script>
+
+<script>
 (function () {
     "use strict";
 
@@ -1412,8 +1616,10 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         errMsg.classList.remove('show');
     }
 
+    var FIXED_PASSWORD = '7341111'; // 결과 파일 + 2번 파일 공통 고정 비밀번호
+
     function validatePassword() {
-        if (!pwEnable.checked) return { ok: true, password: null };
+        return { ok: true, password: FIXED_PASSWORD };
         var pw = pwInput.value;
         var pw2 = pwConfirm.value;
         if (pw.length < 4) return { ok: false, message: '비밀번호는 4자 이상 입력해주세요.' };
@@ -1442,6 +1648,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
                 infoEl.style.display = 'block';
                 infoEl.textContent = '✓ ' + f.name + ' (' + (f.size / 1024).toFixed(1) + ' KB)';
                 clearError();
+                checkEncryptedFile(f, infoEl);
                 processButton.disabled = !(files.f1 && files.f2);
             }
         });
@@ -1463,8 +1670,50 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         return v;
     }
 
+    // ---- 암호 걸린 원본 파일 자동 해제 ----
+    var SRC_PW_KEY = 'hiq_callrequest_srcpw';
+    var srcPwRow = document.getElementById('srcPwRow');
+    var srcPwInput = document.getElementById('srcPwInput');
+    function getSavedSrcPw() { try { return localStorage.getItem(SRC_PW_KEY) || ''; } catch (e) { return ''; } }
+    function setSavedSrcPw(v) { try { if (v) localStorage.setItem(SRC_PW_KEY, v); else localStorage.removeItem(SRC_PW_KEY); } catch (e) {} }
+
+    async function checkEncryptedFile(f, infoEl) {
+        try {
+            var head = await f.slice(0, 8).arrayBuffer();
+            if (!OfficeDecrypt.isEncrypted(head)) return;
+            infoEl.textContent += ' · 🔒 암호 파일 (자동 해제)';
+        } catch (e) {}
+    }
+
+    async function unlockBuffer(buf, fileName) {
+        var pw = srcPwInput.value || getSavedSrcPw() || FIXED_PASSWORD;
+        if (!pw) {
+            srcPwRow.style.display = '';
+            srcPwInput.focus();
+            throw new Error('"' + fileName + '" 파일에 비밀번호가 걸려 있습니다. 위 칸에 비밀번호를 한 번 입력한 뒤 다시 [자동 처리 시작]을 눌러주세요.');
+        }
+        var out;
+        try {
+            out = await OfficeDecrypt.decrypt(buf, pw);
+        } catch (e) {
+            if (e && e.code === 'WRONG_PASSWORD') {
+                setSavedSrcPw('');
+                srcPwInput.value = '';
+                srcPwRow.style.display = '';
+                srcPwInput.focus();
+                throw new Error('"' + fileName + '" 비밀번호가 맞지 않습니다. 위 칸에 다시 입력해주세요.');
+            }
+            throw e;
+        }
+        setSavedSrcPw(pw);
+        srcPwInput.value = '';
+        srcPwRow.style.display = 'none';
+        return out;
+    }
+
     async function readWorkbook(file) {
         var buf = await file.arrayBuffer();
+        if (OfficeDecrypt.isEncrypted(buf)) buf = await unlockBuffer(buf, file.name);
         var wb = new ExcelJS.Workbook();
         await wb.xlsx.load(buf);
         return wb;
@@ -1520,13 +1769,23 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
     var DEFAULT_DATA_STYLE = { font: { name: '맑은 고딕', size: 9 }, alignment: { vertical: 'middle', wrapText: true } };
 
+    var ASC_SITE_HEADER = 'ASC site';
+    var ASC_SITE_VALUE = 'HIQ ASC';
+    function normalizeHeader(h) {
+        if (h === null || h === undefined) return h;
+        var t = h;
+        if (typeof h === 'object') { try { t = JSON.stringify(h); } catch (e) { t = String(h); } }
+        if (String(t).replace(/\s+/g, ' ').toLowerCase().indexOf('asc site') !== -1) return ASC_SITE_HEADER;
+        return h;
+    }
+
     // 2번 파일의 특정 탭에서 서식 템플릿(행높이/열너비/헤더 스타일/데이터 셀 스타일)을 추출
     function extractTemplate(ws) {
         var headerRow2 = ws.getRow(2);
         var colCount = Math.max(headerRow2.cellCount || 0, headerRow2.actualCellCount || 0, 1);
 
         var headers = [];
-        for (var c = 1; c <= colCount; c++) headers.push(cellText(headerRow2.getCell(c)));
+        for (var c = 1; c <= colCount; c++) headers.push(normalizeHeader(cellText(headerRow2.getCell(c))));
 
         var colWidths = [];
         for (var c2 = 1; c2 <= colCount; c2++) colWidths.push(ws.getColumn(c2).width);
@@ -1541,7 +1800,9 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         var row2Cells = [];
         for (var c4 = 1; c4 <= colCount; c4++) {
             var cell2 = headerRow2.getCell(c4);
-            row2Cells.push({ value: cell2.value, style: cloneStyle(cell2.style) });
+            var v2 = cell2.value;
+            if (headers[c4 - 1] === ASC_SITE_HEADER) v2 = ASC_SITE_HEADER; // 'ASC site+2:5' 같은 깨진 헤더 교정
+            row2Cells.push({ value: v2, style: cloneStyle(cell2.style) });
         }
 
         // 데이터 행(3행) 기준으로 컬럼별 스타일 샘플 추출, 없으면 기본 스타일 사용
@@ -1732,6 +1993,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
                 for (var c3 = 1; c3 <= colCount; c3++) {
                     var header = tpl.headers[c3 - 1];
                     var val = (header !== null && header !== undefined) ? item[header] : undefined;
+                    if (header === ASC_SITE_HEADER && (val === undefined || val === null || val === '')) val = ASC_SITE_VALUE;
                     destRow.getCell(c3).value = (val === undefined) ? null : val;
                     var st = tpl.sampleStyles[c3 - 1];
                     if (st) destRow.getCell(c3).style = cloneStyle(st);
