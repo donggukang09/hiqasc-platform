@@ -165,9 +165,9 @@ const now=new Date();
 const dayNames=['일','월','화','수','목','금','토'];
 function fmtDate(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
 const todayStr=fmtDate(now);
-const yesterday=new Date(now);yesterday.setDate(yesterday.getDate()-1);
-while(yesterday.getDay()===0||yesterday.getDay()===6)yesterday.setDate(yesterday.getDate()-1);
-const yesterdayStr=fmtDate(yesterday);
+// 전주 동일 요일 (7일 전)
+const lastWeek=new Date(now);lastWeek.setDate(lastWeek.getDate()-7);
+const lastWeekStr=fmtDate(lastWeek);
 document.getElementById('headerDate').textContent=now.getFullYear()+'.'+String(now.getMonth()+1).padStart(2,'0')+'.'+String(now.getDate()).padStart(2,'0')+' ('+dayNames[now.getDay()]+')';
 
 // GVIZ
@@ -187,7 +187,7 @@ function normalizeDate(s){if(!s)return '';s=String(s);const g=s.match(/Date\((\d
 
 // DATA
 let brief={
-    todayIntake:0,yesterdayIntake:0,trendDiff:0,
+    todayIntake:0,lastWeekIntake:0,trendDiff:0,
     recentIntake:[],avg5:0,avg5Complete:0,
     remain:0,good:'',bad:'',focus:'',predictedTime:'',
     teams:{as:{members:[],count:0},support:{members:[],count:0},admin:{members:[],count:0}},
@@ -210,10 +210,10 @@ async function fetchAllData(){
 }
 
 async function fetchIntake(){
-    const weekAgo=new Date(now);weekAgo.setDate(weekAgo.getDate()-10);
+    const weekAgo=new Date(now);weekAgo.setDate(weekAgo.getDate()-14);
     const rows=await loadGviz(SHEET_IDS.main,'주간입고',`SELECT AW, COUNT(X) WHERE AW >= date '${fmtDate(weekAgo)}' GROUP BY AW ORDER BY AW`);
     const dateMap={};rows.forEach(row=>{const d=parseGvizDate(row,0);if(d)dateMap[d]=Number(getRawVal(row,1))||0;});
-    brief.todayIntake=dateMap[todayStr]||0;brief.yesterdayIntake=dateMap[yesterdayStr]||0;brief.trendDiff=brief.todayIntake-brief.yesterdayIntake;
+    brief.todayIntake=dateMap[todayStr]||0;brief.lastWeekIntake=dateMap[lastWeekStr]||0;brief.trendDiff=brief.todayIntake-brief.lastWeekIntake;
     const bizDays=[],t=new Date(now);
     for(let i=0;i<5;i++){while(t.getDay()===0||t.getDay()===6)t.setDate(t.getDate()-1);const ds=fmtDate(t);bizDays.unshift({date:ds,count:dateMap[ds]||0,complete:0,label:(t.getMonth()+1)+'/'+t.getDate(),day:dayNames[t.getDay()]});t.setDate(t.getDate()-1);}
     brief.recentIntake=bizDays;brief.avg5=bizDays.length>0?Math.round(bizDays.reduce((s,d)=>s+d.count,0)/bizDays.length):0;
@@ -353,7 +353,7 @@ function buildDashboard(){
             <div class="card-top"><div class="card-icon icon-blue">📦</div><div class="card-label label-blue">오늘 입고량</div></div>
             <div class="card-big val-blue" style="font-size:64px;margin:12px 0;" data-count="${d.todayIntake}">0</div>
             <div class="card-unit" style="font-size:15px;">대 ${trendBadge}</div>
-            <div class="card-detail">전일 대비 ${d.trendDiff>0?'+':''}${d.trendDiff}대 · 5일 평균 ${d.avg5}대</div>
+            <div class="card-detail">지난주 ${dayNames[now.getDay()]}요일(${lastWeek.getMonth()+1}/${lastWeek.getDate()}) ${d.lastWeekIntake}대 대비 ${d.trendDiff>0?'+':''}${d.trendDiff}대 · 5일 평균 ${d.avg5}대</div>
         </div>
 
         <div class="m-card area-eta glow-red">
