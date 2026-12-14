@@ -1711,12 +1711,58 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         return out;
     }
 
+    // 회사 페이지에서 받는 .xls는 실제로는 HTML 표 → 엑셀처럼 읽어서 워크북으로 변환
+    function looksLikeHtml(buf) {
+        var head = new Uint8Array(buf, 0, Math.min(2048, buf.byteLength));
+        var txt = '';
+        for (var i = 0; i < head.length; i++) txt += String.fromCharCode(head[i]);
+        return /<\s*(table|html|meta|style|tr)\b/i.test(txt);
+    }
+    function htmlCellValue(td) {
+        var clone = td.cloneNode(true);
+        Array.prototype.forEach.call(clone.querySelectorAll('br'), function (br) { br.replaceWith('\n'); });
+        var t = (clone.textContent || '').replace(/\u00a0/g, ' ').replace(/\r/g, '');
+        t = t.split('\n').map(function (l) { return l.replace(/^[ \t]+|[ \t]+$/g, ''); }).join('\n').trim();
+        if (t === '') return null;
+        var m = t.match(/^(\d{4})[-.\/](\d{1,2})[-.\/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+        if (m) return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)));
+        if (/^-?(0|[1-9]\d{0,14})(\.\d+)?$/.test(t)) return Number(t);
+        return t;
+    }
+    function htmlToWorkbook(buf) {
+        var text = new TextDecoder('utf-8').decode(buf);
+        if (text.indexOf('\ufffd') !== -1) { try { text = new TextDecoder('euc-kr').decode(buf); } catch (e) {} }
+        var doc = new DOMParser().parseFromString(text, 'text/html');
+        var table = doc.querySelector('table');
+        if (!table) throw new Error('파일에서 표를 찾지 못했습니다.');
+        var wb = new ExcelJS.Workbook();
+        var ws = wb.addWorksheet('Sheet1');
+        var r = 1;
+        Array.prototype.forEach.call(table.querySelectorAll('tr'), function (tr) {
+            var cells = tr.querySelectorAll('td,th');
+            if (!cells.length) return;
+            var row = ws.getRow(r++), c = 1;
+            Array.prototype.forEach.call(cells, function (td) {
+                row.getCell(c).value = htmlCellValue(td);
+                c += Math.max(1, parseInt(td.getAttribute('colspan') || '1', 10));
+            });
+            row.commit();
+        });
+        return wb;
+    }
+
     async function readWorkbook(file) {
         var buf = await file.arrayBuffer();
         if (OfficeDecrypt.isEncrypted(buf)) buf = await unlockBuffer(buf, file.name);
+        else if (looksLikeHtml(buf)) return htmlToWorkbook(buf);
         var wb = new ExcelJS.Workbook();
         await wb.xlsx.load(buf);
         return wb;
+    }
+
+    function cleanHeader(h) {
+        if (typeof h !== 'string') return h;
+        return h.replace(/[\u00a0\s]+/g, ' ').trim();
     }
 
     // 1번 파일: 1행이 헤더, 2행부터 데이터
@@ -1724,7 +1770,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         var headerRow = ws.getRow(1);
         var colCount = Math.max(headerRow.cellCount || 0, headerRow.actualCellCount || 0);
         var headers = [];
-        for (var c = 1; c <= colCount; c++) headers.push(cellText(headerRow.getCell(c)));
+        for (var c = 1; c <= colCount; c++) headers.push(cleanHeader(cellText(headerRow.getCell(c))));
 
         var rows = [];
         for (var r = 2; r <= ws.rowCount; r++) {
@@ -1746,7 +1792,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         var headerRow = ws.getRow(2);
         var colCount = Math.max(headerRow.cellCount || 0, headerRow.actualCellCount || 0);
         var headers = [];
-        for (var c = 1; c <= colCount; c++) headers.push(cellText(headerRow.getCell(c)));
+        for (var c = 1; c <= colCount; c++) headers.push(normalizeHeader(cleanHeader(cellText(headerRow.getCell(c)))));
 
         var rows = [];
         for (var r = 3; r <= ws.rowCount; r++) {
@@ -1785,7 +1831,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
         var colCount = Math.max(headerRow2.cellCount || 0, headerRow2.actualCellCount || 0, 1);
 
         var headers = [];
-        for (var c = 1; c <= colCount; c++) headers.push(normalizeHeader(cellText(headerRow2.getCell(c))));
+        for (var c = 1; c <= colCount; c++) headers.push(normalizeHeader(cleanHeader(cellText(headerRow2.getCell(c)))));
 
         var colWidths = [];
         for (var c2 = 1; c2 <= colCount; c2++) colWidths.push(ws.getColumn(c2).width);
@@ -1879,7 +1925,8 @@ https://github.com/nodeca/pako/blob/main/LICENSE
                 if (memberId) {
                     data2Map[memberId] = {
                         rental: row['임대머신 회수여부'] || row['임대머신'],
-                        result: row['처리결과']
+                        result: row['처리결과'],
+                        inspect: row['점검결과 및 문제원인']
                     };
                 }
             });
@@ -1891,6 +1938,9 @@ https://github.com/nodeca/pako/blob/main/LICENSE
                     var matched = data2Map[memberId];
                     if (matched.rental !== null && matched.rental !== undefined) row['임대머신 회수여부'] = matched.rental;
                     if (matched.result !== null && matched.result !== undefined) row['처리결과'] = matched.result;
+                    // 1번에 점검결과가 비어 있으면 2번(콜센터 파일)에 있던 점검결과로 보완
+                    var curInspect = row['점검결과 및 문제원인'];
+                    if ((curInspect === null || curInspect === undefined || String(curInspect).trim() === '') && matched.inspect) row['점검결과 및 문제원인'] = matched.inspect;
                     if (matched.rental || matched.result) matchedCount++;
                 }
             });
