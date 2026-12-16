@@ -96,12 +96,14 @@
   .op{align-self:center; color:var(--dim); font-weight:800; font-size:16px;}
 
   .tbl{background:var(--card); border:1px solid var(--border); border-radius:12px; overflow:auto;}
-  table{border-collapse:collapse; width:100%; min-width:900px; font-size:13px;}
+  table{border-collapse:collapse; width:100%; min-width:1080px; font-size:13px;}
   th{position:sticky; top:0; text-align:left; font-size:12px; color:var(--dim); font-weight:700; padding:10px 12px; border-bottom:1px solid var(--border); background:#3a3a3a; white-space:nowrap;}
   td{padding:11px 12px; border-bottom:1px solid #424242; vertical-align:top; line-height:1.55;}
   tr:last-child td{border-bottom:none;}
   td.nw{white-space:nowrap;}
   td.id{white-space:nowrap; font-weight:800;}
+  th.rc, td.rc{text-align:center; white-space:nowrap; padding-left:8px; padding-right:8px;}
+  td.rc{font-weight:700; font-variant-numeric:tabular-nums;}
   td.note{white-space:pre-wrap; word-break:break-word; min-width:320px;}
   td.parts{min-width:210px; font-size:12px; color:#d0d0d0;}
   td.parts div span{color:var(--dim);}
@@ -317,7 +319,7 @@ function loadFile(file){
       col.id    = pick(['International Machine ID'], 22);
       col.parts = pick(['부품사용내역'], 40);
       col.note  = pick(['Technician note'], 37);
-      info = { no:pick(['관리번호']), date:pick(['완료일']), date2:pick(['수리완료시간']), who:pick(['담당자']) };
+      info = { no:pick(['관리번호']), date:pick(['완료일']), date2:pick(['수리완료시간']), who:pick(['담당자']), codes:[1,2,3].map(n=>pick(['리페어코드#'+n])) };
       const op = raw.head.map((h,i)=>`<option value="${i}">${letter(i)}열 · ${esc(h||'(제목 없음)')}</option>`).join('');
       [['cId','id'],['cParts','parts'],['cNote','note']].forEach(([el,k])=>{
         $(el).innerHTML = '<option value="-1">선택하세요</option>' + op; $(el).value = col[k];
@@ -352,7 +354,7 @@ function buildData(){
     if(!id && !no) return;
     const note = g(r,col.note), toks = splitParts(g(r,col.parts));
     data.push({ id, no, note, flat:flat(note), toks, keys:new Set(toks.map(t=>partKey(t.no))),
-      model:id ? modelOf(id) : null, date:g(r,info.date)||g(r,info.date2), who:g(r,info.who) });
+      model:id ? modelOf(id) : null, date:g(r,info.date)||g(r,info.date2), who:g(r,info.who), codes:info.codes.map(i=>g(r,i)) });
   });
 }
 const flat = s => s.toLowerCase().replace(/\s+/g,'');
@@ -478,7 +480,7 @@ function draw(total, without){
   const step = (n,l,c='')=>`<div class="step ${c}"><div class="n">${fmt(n)}건</div><div class="l">${l}</div></div>`;
   let h = `<div class="flow">${step(total,'선택한 모델 전체')}<div class="op">−</div>${step(total-without,'부품번호 입력됨 (제외)')}<div class="op">=</div>${step(without,'부품번호 없음')}<div class="op">→</div>${step(hits.length,'그중 텍스트 포함','hit')}</div>`;
   h += hits.length
-    ? `<div class="tbl"><table><thead><tr><th>관리번호</th><th>완료일</th><th>담당자</th><th>Machine ID</th><th>수리내역</th><th>입력된 부품</th></tr></thead><tbody id="tb"></tbody></table></div><button class="more" id="more" hidden></button>`
+    ? `<div class="tbl"><table><thead><tr><th>관리번호</th><th>완료일</th><th>담당자</th><th>Machine ID</th><th class="rc">리페어<br>코드#1</th><th class="rc">리페어<br>코드#2</th><th class="rc">리페어<br>코드#3</th><th>수리내역</th><th>입력된 부품</th></tr></thead><tbody id="tb"></tbody></table></div><button class="more" id="more" hidden></button>`
     : `<div class="msg">조건에 맞는 건이 없습니다.<br>텍스트를 다르게 쓴 경우가 있는지 확인해 보세요.</div>`;
   $('result').innerHTML = h;
   if(hits.length){ fill(0); $('more').onclick = ()=>{ const s = shown; shown += PAGE; fill(s); }; }
@@ -490,7 +492,7 @@ function fill(from){
     d.note.replace(re,(m,i)=>{ note += esc(d.note.slice(last,i)) + `<mark>${esc(m)}</mark>`; last = i+m.length; return m; });
     note += esc(d.note.slice(last));
     const pt = d.toks.length ? d.toks.map(t=>{ const p = partByKey.get(partKey(t.no)); return `<div>${esc(t.no)}${t.qty>1?` ×${t.qty}`:''} <span>${esc(p?p.name:'')}</span></div>`; }).join('') : '<div class="no-part">입력된 부품 없음</div>';
-    return `<tr><td class="id">${esc(d.no)}${d.no?`<button class="cp" data-no="${esc(d.no)}" aria-label="관리번호 ${esc(d.no)} 복사">복사</button>`:''}</td><td class="nw">${esc(d.date)}</td><td class="nw">${esc(d.who)}</td><td class="nw">${esc(d.id)}</td><td class="note">${note}</td><td class="parts">${pt}</td></tr>`;
+    return `<tr><td class="id">${esc(d.no)}${d.no?`<button class="cp" data-no="${esc(d.no)}" aria-label="관리번호 ${esc(d.no)} 복사">복사</button>`:''}</td><td class="nw">${esc(d.date)}</td><td class="nw">${esc(d.who)}</td><td class="nw">${esc(d.id)}</td>${d.codes.map(c=>`<td class="rc">${esc(c)}</td>`).join('')}<td class="note">${note}</td><td class="parts">${pt}</td></tr>`;
   }).join(''));
   const left = hits.length - shown;
   $('more').hidden = left <= 0; $('more').textContent = `더 보기 (${fmt(left)}건 남음)`;
