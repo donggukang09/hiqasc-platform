@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>머신 수량 현황 대시보드</title>
-    <!-- v2.5 | 테크니션 패널 하단 데일리 브리핑 요약 | Developer: DONGGU KANG -->
+    <!-- v2.6 | 실시간 완료 예상 (잔여 × 모델별 평균 수리시간) | Developer: DONGGU KANG -->
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
@@ -330,6 +330,13 @@
         .trend-up { color: #e74c3c; font-weight: 700; }
         .trend-down { color: #2ecc71; font-weight: 700; }
         .trend-same { color: #e67e22; font-weight: 700; }
+        .brief-eta-detail {
+            font-size: 0.72em; color: #808080; text-align: center;
+            margin: -4px 0 12px; line-height: 1.5;
+        }
+        .brief-eta-detail b { color: #b0b0b0; }
+        .delta-late { color: #e74c3c; font-weight: 700; }
+        .delta-early { color: #2ecc71; font-weight: 700; }
         .brief-chart-title {
             font-size: 0.8em; font-weight: 600; color: #b0b0b0; margin-bottom: 6px;
             display: flex; justify-content: space-between;
@@ -553,9 +560,9 @@
                                 <div class="brief-stat-sub" id="briefIntakeTrend">&nbsp;</div>
                             </div>
                             <div class="brief-stat eta">
-                                <div class="brief-stat-label">완료 예상</div>
+                                <div class="brief-stat-label">완료 예상 (실시간)</div>
                                 <div class="brief-stat-value" id="briefEta">-</div>
-                                <div class="brief-stat-sub">데일리플랜 기준</div>
+                                <div class="brief-stat-sub" id="briefEtaPlan">계획 -</div>
                             </div>
                             <div class="brief-stat remain">
                                 <div class="brief-stat-label">전일 잔여</div>
@@ -563,6 +570,7 @@
                                 <div class="brief-stat-sub">미수리 이월</div>
                             </div>
                         </div>
+                        <div class="brief-eta-detail" id="briefEtaDetail"></div>
                         <div class="brief-chart-title">최근 5일 입고 <span id="briefAvg"></span></div>
                         <div class="brief-chart" id="briefChart"></div>
                     </div>
@@ -623,9 +631,9 @@
         // ============================================
         // gviz 로더 (JSONP)
         // ============================================
-        function loadGviz(sheetId, tabName, query, callbackName) {
+        function loadGviz(sheetId, tabName, query, callbackName, extraParams = '') {
             return new Promise((resolve) => {
-                const url = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:json;responseHandler:${callbackName}&sheet=${encodeURIComponent(tabName)}&tq=${encodeURIComponent(query)}&_=${cache}`;
+                const url = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:json;responseHandler:${callbackName}&sheet=${encodeURIComponent(tabName)}${extraParams}&tq=${encodeURIComponent(query)}&_=${cache}`;
                 window[callbackName] = function(response) {
                     try {
                         if (response.status === 'error') { resolve({ rows: [], cols: [] }); return; }
@@ -790,6 +798,16 @@
             const remainingResult = processData(remainingData);
             const technicianStats = processTechnicianData(filteredCompleteData);
 
+            // 실시간 완료 예상용: 잔여 모델별 수량 (model 탭 모델명 기준 — 수리타이머 모델명과 같은 체계)
+            remainingByModel = {};
+            remainingData.forEach(row => {
+                const id = row['International Machine ID'];
+                const name = id ? getModelInfo(id).model : '';
+                const key = name || '(ID 없음)';
+                remainingByModel[key] = (remainingByModel[key] || 0) + 1;
+            });
+            remainingLoaded = true;
+
             // 완료율 계산용: 모델별 완료/잔여를 양쪽 패널이 함께 참조
             const progressCtx = {
                 done: completeResult.stats, rem: remainingResult.stats,
@@ -798,6 +816,7 @@
             displayPanel('complete', completeResult.stats, completeResult.totalCount, progressCtx);
             displayPanel('remaining', remainingResult.stats, remainingResult.totalCount, progressCtx);
             displayTechBarChart(technicianStats);
+            updateRealtimeEta();
         }
 
         const LINE_SECTIONS = [
@@ -910,6 +929,9 @@
                 if (a.isLeave !== b.isLeave) return a.isLeave ? 1 : -1;
                 return b.total - a.total;
             });
+
+            // 실시간 완료 예상용 가동 인원: 그래프 인원 중 연차자·제외자 빼고
+            activeTechCount = combined.filter(c => !c.isLeave && !ETA_EXCLUDED_TECHS.includes(c.name)).length;
 
             const maxCount = Math.max(...combined.map(c => c.total), DAILY_TARGET);
 
@@ -1111,9 +1133,8 @@
             else if (diff < 0) trendEl.innerHTML = `전일 대비 <span class="trend-down">▼ ${Math.abs(diff)}</span>`;
             else trendEl.innerHTML = `전일 대비 <span class="trend-same">― 동일</span>`;
 
-            const etaEl = document.getElementById('briefEta');
-            etaEl.textContent = eta || '미입력';
-            etaEl.classList.toggle('empty', !eta);
+            planEta = eta || '';
+            updateRealtimeEta();
 
             const remainEl = document.getElementById('briefRemain');
             if (remain === null) { remainEl.textContent = '미입력'; remainEl.classList.add('empty'); }
@@ -1130,11 +1151,135 @@
         }
 
         // ============================================
+        // 실시간 완료 예상 (daily-plan.html 알고리즘 기준)
+        //  - 모델별 평균 = 수리타이머 탭 C(모델) / F(초) 평균, 모델명 대소문자·공백 무시
+        //  - 평균 없는 모델 = 전체 평균(모델별 평균들의 평균)
+        //  - 총 소요 = Σ (평균 + 부대시간 15분) × 잔여 수량
+        //  - 1인당 = 총 소요 ÷ 가동 인원(테크니션 그래프 인원 − 연차자 − 강동구)
+        //  - 예상 종료 = 지금부터 1인당 시간만큼, 점심시간 건너뛰기
+        // ============================================
+        const OVERHEAD_MIN = 15;
+        const WORK_START_H = 9;
+        const LUNCH_START_H = 11.5;   // 11:30
+        const LUNCH_END_H = 13;       // 13:00
+        const ETA_EXCLUDED_TECHS = ['강동구'];
+
+        let repairAvgMap = {};       // { 모델키(소문자): 평균초 }
+        let repairGlobalAvg = 0;     // 전체 평균초
+        let remainingByModel = {};   // { 모델명: 잔여수량 }
+        let remainingLoaded = false;
+        let activeTechCount = 0;
+        let planEta = '';            // 데일리플랜 예상 종료 'HH:MM'
+
+        function modelKey(name) {
+            return String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+        }
+
+        async function loadRepairTimer() {
+            const res = await loadGviz(TEAM_SHEET_IDS.main, '수리타이머', 'SELECT C, F', 'cb_timer_m', '&headers=1');
+            const temp = {};
+            res.rows.forEach(row => {
+                const name = getCellValue(row, 0);
+                const secs = parseFloat(getRawValue(row, 1)) || 0;
+                if (!name || secs <= 0) return;
+                const k = modelKey(name);
+                (temp[k] = temp[k] || []).push(secs);
+            });
+            repairAvgMap = {};
+            Object.entries(temp).forEach(([k, arr]) => {
+                repairAvgMap[k] = arr.reduce((a, b) => a + b, 0) / arr.length;
+            });
+            const avgs = Object.values(repairAvgMap);
+            repairGlobalAvg = avgs.length ? avgs.reduce((a, b) => a + b, 0) / avgs.length : 0;
+        }
+
+        // startH(시, 소수)부터 근무시간 hours만큼 진행한 시각 — 점심 건너뜀
+        function addWorkHours(startH, hours) {
+            let t = Math.max(startH, WORK_START_H);
+            if (t >= LUNCH_START_H && t < LUNCH_END_H) t = LUNCH_END_H;
+            let rem = hours;
+            if (t < LUNCH_START_H) {
+                const avail = LUNCH_START_H - t;
+                if (rem <= avail) return t + rem;
+                rem -= avail;
+                t = LUNCH_END_H;
+            }
+            return t + rem;
+        }
+
+        function hourToHHMM(h) {
+            const total = Math.round(h * 60);
+            return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+        }
+
+        function hhmmToHour(str) {
+            const m = String(str || '').match(/(\d{1,2}):(\d{2})/);
+            return m ? parseInt(m[1]) + parseInt(m[2]) / 60 : null;
+        }
+
+        function fmtMinutes(min) {
+            const h = Math.floor(min / 60), m = Math.round(min % 60);
+            return h > 0 ? (m > 0 ? `${h}시간 ${m}분` : `${h}시간`) : `${m}분`;
+        }
+
+        function updateRealtimeEta() {
+            const etaEl = document.getElementById('briefEta');
+            const planEl = document.getElementById('briefEtaPlan');
+            const detailEl = document.getElementById('briefEtaDetail');
+            if (!etaEl) return;
+
+            const planH = hhmmToHour(planEta);
+            planEl.textContent = planEta ? `계획 ${planEta}` : '계획 미입력';
+
+            if (!remainingLoaded) return; // 잔여 데이터 로딩 전
+            const remainQty = Object.values(remainingByModel).reduce((a, b) => a + b, 0);
+            if (!repairGlobalAvg && remainQty > 0) { etaEl.textContent = '-'; etaEl.classList.add('empty'); detailEl.textContent = '수리타이머 데이터 없음'; return; }
+
+            if (remainQty === 0) {
+                etaEl.textContent = '완료';
+                etaEl.classList.remove('empty');
+                detailEl.innerHTML = '잔여 0대';
+                return;
+            }
+            if (activeTechCount <= 0) {
+                etaEl.textContent = '-'; etaEl.classList.add('empty');
+                detailEl.textContent = '가동 인원 없음';
+                return;
+            }
+
+            let totalSec = 0, fallbackQty = 0;
+            Object.entries(remainingByModel).forEach(([name, qty]) => {
+                let avg = repairAvgMap[modelKey(name)];
+                if (!avg) { avg = repairGlobalAvg; fallbackQty += qty; }
+                totalSec += (avg + OVERHEAD_MIN * 60) * qty;
+            });
+            const perPersonH = totalSec / 3600 / activeTechCount;
+
+            const now = new Date();
+            const nowH = now.getHours() + now.getMinutes() / 60;
+            const etaH = addWorkHours(nowH, perPersonH);
+
+            etaEl.textContent = hourToHHMM(etaH);
+            etaEl.classList.remove('empty');
+
+            if (planH !== null) {
+                const diff = Math.round((etaH - planH) * 60);
+                const cls = diff > 0 ? 'delta-late' : diff < 0 ? 'delta-early' : '';
+                const sign = diff > 0 ? '+' : diff < 0 ? '−' : '±';
+                planEl.innerHTML = `계획 ${planEta} <span class="${cls}">(${sign}${fmtMinutes(Math.abs(diff))})</span>`;
+            }
+
+            detailEl.innerHTML =
+                `잔여 <b>${remainQty}대</b> · 총 <b>${fmtMinutes(totalSec / 60)}</b> ÷ <b>${activeTechCount}명</b> = 1인당 <b>${fmtMinutes(perPersonH * 60)}</b>` +
+                (fallbackQty > 0 ? `<br>평균시간 없는 ${fallbackQty}대는 전체 평균 적용` : '');
+        }
+
+        // ============================================
         // 초기화
         // ============================================
         async function init() {
             // 팀 데이터 + 브리핑 요약 먼저 로드 (연차/추가근로 정보 필요)
-            await Promise.all([loadTeamData(), loadBriefingSummary()]);
+            await Promise.all([loadTeamData(), loadBriefingSummary(), loadRepairTimer()]);
             // 그 다음 머신 수량 데이터 로드
             await loadData();
         }
