@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>부품 누락 찾기 | HIQASC</title>
+<!-- ===================================================================
+  부품 누락 찾기 (parts-missing-check.html)
+
+  기준데이터 시트 (읽기 전용, gviz) : BASE_SHEET_ID
+    - [모델]      International Machine ID | model line | model
+    - [부품]      부품번호 | 부품명 | 머신종류
+    - [모델연결]  model | 머신종류   ← 모델 선택 시 어떤 머신종류의 부품을 보여줄지
+  시트는 "링크가 있는 모든 사용자 - 뷰어" 로 공유되어 있어야 합니다.
+
+  로우데이터는 브라우저 안에서만 읽고 어디에도 보내거나 저장하지 않습니다.
+==================================================================== -->
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  :root{
+    --bg:#2a2a2a; --card:#353535; --card2:#3f3f3f; --border:#4a4a4a; --border2:#666;
+    --text:#e6e6e6; --dim:#a8a8a8; --blue:#4a90e2; --blue-t:#8dbcf2;
+    --red:#f0877e; --amber:#e2b24a; --green:#4ae08a;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0; background:var(--bg); color:var(--text); padding:24px; min-height:100vh;
+    font-family:'Manrope',-apple-system,BlinkMacSystemFont,'Malgun Gothic','Segoe UI',sans-serif;}
+  .wrap{max-width:1280px; margin:0 auto;}
+  [hidden]{display:none !important;}
+
+  header{display:flex; align-items:center; justify-content:space-between; margin-bottom:20px; flex-wrap:wrap; gap:12px;}
+  h1{font-size:22px; font-weight:800; margin:0; letter-spacing:-.02em;}
+  .sub{color:var(--dim); font-size:13px; margin-top:4px; font-weight:500;}
+
+  button{font-family:inherit; cursor:pointer; border-radius:8px; border:1px solid var(--border);
+    background:var(--card2); color:var(--text); padding:9px 14px; font-size:13px; font-weight:700;}
+  button:hover{background:#484848; border-color:var(--border2);}
+  button.ghost{background:transparent;}
+  button.link{background:none; border:none; padding:0; color:var(--blue-t); font-size:12.5px;}
+  button.link:hover{text-decoration:underline;}
+  :focus-visible{outline:2px solid var(--blue-t); outline-offset:2px;}
+
+  select, input[type=text]{width:100%; font-family:inherit; background:var(--card2); border:1px solid var(--border);
+    color:var(--text); border-radius:8px; padding:10px 12px; font-size:14px; font-weight:600; min-height:42px;}
+  input::placeholder{color:#8f8f8f; font-weight:500;}
+
+  .panel{background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px; margin-bottom:14px;}
+
+  .banner{border-radius:10px; padding:10px 14px; margin-bottom:14px; font-size:13px; font-weight:600; line-height:1.6;}
+  .banner.err{background:rgba(224,85,74,.14); border:1px solid #b8544b; color:#f5b5ae;}
+  .banner.warn{background:rgba(226,178,74,.12); border:1px solid #9a7b38; color:#f0d08f;}
+  .banner button{margin-left:8px; padding:4px 10px; font-size:12px;}
+
+  .drop{border:2px dashed var(--border2); border-radius:12px; padding:30px 16px; text-align:center; cursor:pointer; background:var(--card); margin-bottom:14px; display:block;}
+  .drop:hover, .drop.over{border-color:var(--blue); background:#3a3f46;}
+  .drop b{font-size:15px; font-weight:800;}
+  .drop p{margin:6px 0 0; font-size:12.5px; color:var(--dim); font-weight:500;}
+  .filebar{display:flex; align-items:center; gap:10px 16px; flex-wrap:wrap; font-size:13px; font-weight:600;}
+  .filebar .name{font-weight:800; font-size:14px; word-break:break-all;}
+  .filebar .meta{color:var(--dim);}
+  .filebar .sp{flex:1;}
+  .cols{display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-top:14px; padding-top:14px; border-top:1px solid var(--border);}
+
+  .conds{display:grid; grid-template-columns:minmax(200px,1fr) minmax(300px,1.7fr) minmax(240px,1.4fr); gap:16px; align-items:start;}
+  label.f, .f{display:block; font-size:12.5px; font-weight:800; color:var(--blue-t); margin-bottom:6px;}
+  .hint{font-size:12px; color:var(--dim); margin-top:6px; line-height:1.5; font-weight:500;}
+
+  .combo{position:relative;}
+  .opts{position:absolute; z-index:20; left:0; right:0; top:calc(100% + 4px); background:#303030; border:1px solid var(--border2);
+    border-radius:10px; max-height:360px; overflow:auto; box-shadow:0 10px 24px rgba(0,0,0,.4);}
+  .opt{padding:9px 12px; cursor:pointer; border-bottom:1px solid #3d3d3d; display:grid; grid-template-columns:1fr auto; gap:2px 10px;}
+  .opt:last-child{border-bottom:none;}
+  .opt.act{background:#41505f;}
+  .opt .no{font-size:13.5px; font-weight:800;}
+  .opt .nm{font-size:12px; color:#c9c9c9; font-weight:500; grid-column:1;}
+  .opt .ty{font-size:11.5px; color:var(--dim); font-weight:600; text-align:right;}
+  .opt .us{font-size:11.5px; color:var(--green); font-weight:700; text-align:right;}
+  .opts .none{padding:14px 12px; font-size:12.5px; color:var(--dim); font-weight:600;}
+  .chk{display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--dim); font-weight:600; cursor:pointer; margin-top:8px;}
+  .chk input{width:14px; height:14px; margin:0;}
+  .chips{display:flex; flex-wrap:wrap; gap:6px;}
+  .chips:not(:empty){margin-top:8px;}
+  .chip{background:#33475d; border:1px solid #49698c; border-radius:8px; padding:5px 6px 5px 10px; font-size:12.5px; font-weight:700;
+    display:flex; align-items:center; gap:8px; max-width:100%;}
+  .chip span{color:#c5d6e8; font-weight:500;}
+  .chip button{padding:0; width:22px; height:22px; border:none; background:transparent; color:#dbe7f3; font-size:15px; line-height:1; flex:none;}
+  .chip button:hover{background:#49698c;}
+
+  .flow{display:flex; align-items:stretch; gap:8px; margin-bottom:14px; flex-wrap:wrap;}
+  .step{background:var(--card); border:1px solid var(--border); border-radius:12px; padding:12px 16px; flex:1 1 150px;}
+  .step .n{font-size:22px; font-weight:800; font-variant-numeric:tabular-nums;}
+  .step .l{font-size:12px; color:var(--dim); font-weight:600; margin-top:2px;}
+  .step.hit{border-color:var(--blue);}
+  .step.hit .n{color:var(--blue-t);}
+  .op{align-self:center; color:var(--dim); font-weight:800; font-size:16px;}
+
+  .tbl{background:var(--card); border:1px solid var(--border); border-radius:12px; overflow:auto;}
+  table{border-collapse:collapse; width:100%; min-width:900px; font-size:13px;}
+  th{position:sticky; top:0; text-align:left; font-size:12px; color:var(--dim); font-weight:700; padding:10px 12px; border-bottom:1px solid var(--border); background:#3a3a3a; white-space:nowrap;}
+  td{padding:11px 12px; border-bottom:1px solid #424242; vertical-align:top; line-height:1.55;}
+  tr:last-child td{border-bottom:none;}
+  td.nw{white-space:nowrap;}
+  td.id{white-space:nowrap; font-weight:800;}
+  td.note{white-space:pre-wrap; word-break:break-word; min-width:320px;}
+  td.parts{min-width:210px; font-size:12px; color:#d0d0d0;}
+  td.parts div span{color:var(--dim);}
+  td.parts .no-part{color:var(--red); font-weight:700;}
+  mark{background:#e2b24a; color:#222; border-radius:3px; padding:0 2px; font-weight:700;}
+  .cp{padding:2px 7px; font-size:11.5px; border-radius:6px; margin-left:6px;}
+  .cp.ok{background:var(--green); border-color:var(--green); color:#123;}
+  .msg{text-align:center; padding:48px 20px; color:var(--dim); font-weight:600; font-size:14px; line-height:1.7;}
+  .more{display:block; margin:12px auto 0;}
+
+  @media (max-width:900px){ body{padding:16px;} .conds, .cols{grid-template-columns:1fr;} .op{display:none;} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>🧩 부품 누락 찾기</h1>
+      <div class="sub">수리내역에는 부품 이름이 있는데 부품번호가 입력되지 않은 건을 찾습니다</div>
+    </div>
+    <button class="ghost" onclick="location.href='index.html'">🏠 메인으로</button>
+  </header>
+
+  <div id="baseErr" class="banner err" hidden></div>
+  <div id="fileErr" class="banner err" role="alert" hidden></div>
+
+  <label class="drop" id="drop" for="file">
+    <b id="dropTitle">📂 로우데이터 파일 넣기</b>
+    <p id="dropSub">여기로 끌어다 놓거나 눌러서 선택 · xls, xlsx, csv · 파일은 이 PC 안에서만 읽습니다</p>
+  </label>
+  <input type="file" id="file" accept=".xls,.xlsx,.xlsm,.csv" hidden>
+
+  <div class="panel" id="filePanel" hidden>
+    <div class="filebar">
+      <span class="name" id="fName"></span>
+      <span class="meta" id="fMeta"></span>
+      <span class="sp"></span>
+      <button class="link" id="btnCols" aria-expanded="false">비교할 열 바꾸기</button>
+      <button id="btnRefile">다른 파일 넣기</button>
+    </div>
+    <div class="cols" id="colsBox" hidden>
+      <div><label class="f" for="cId">Machine ID 열</label><select id="cId"></select></div>
+      <div><label class="f" for="cParts">부품번호 열</label><select id="cParts"></select></div>
+      <div><label class="f" for="cNote">수리내역 열</label><select id="cNote"></select></div>
+    </div>
+  </div>
+  <div id="unkWarn" class="banner warn" hidden></div>
+
+  <div class="panel conds">
+    <div>
+      <label class="f" for="model">1. 모델</label>
+      <select id="model" disabled><option value="">불러오는 중…</option></select>
+    </div>
+    <div>
+      <label class="f" for="partQ">2. 부품번호</label>
+      <div class="combo">
+        <input type="text" id="partQ" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="opts" placeholder="모델을 먼저 선택하세요" disabled>
+        <div class="opts" id="opts" role="listbox" hidden></div>
+      </div>
+      <div class="chips" id="chips"></div>
+      <label class="chk"><input type="checkbox" id="allParts"> 다른 모델 부품까지 전체에서 검색</label>
+    </div>
+    <div>
+      <label class="f" for="text">3. 수리내역에서 찾을 텍스트</label>
+      <input type="text" id="text" autocomplete="off" placeholder="예: 모노블럭, 모노블록">
+      <div class="hint">쉼표로 여러 개를 넣으면 하나라도 있는 건을 찾습니다.<br>띄어쓰기는 구분하지 않습니다 (모노블럭 = 모노 블럭).</div>
+    </div>
+  </div>
+
+  <div id="result" aria-live="polite"></div>
+</div>
+
+<script>
+const BASE_SHEET_ID = '1B5SfxWM4gsY8MRoNBalzFvZPbeNa7td4pISVRHOpO1Q';
+const PAGE = 200;                       // 한 번에 보여줄 결과 수
+const $ = id => document.getElementById(id);
+const esc = s => String(s==null?'':s).replace(/[&<>"']/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+const fmt = n => n.toLocaleString('ko-KR');
+
+/* ============================== 기준데이터 (구글 시트) ============================== */
+let models = [];          // {id, line, model}
+let parts = [];           // {no, name, type, key}
+let partByKey = new Map();
+let linkMap = new Map();  // model -> [머신종류]
+let baseReady = false;
+
+let cbSeq = 0;
+function gviz(tab){
+  return new Promise((resolve, reject)=>{
+    const cb = 'gvizCb_' + Date.now() + '_' + (cbSeq++);
+    const s = document.createElement('script');
+    const end = (fn, v)=>{ window[cb] = ()=>{}; s.remove(); clearTimeout(t); fn(v); };
+    const t = setTimeout(()=>end(reject, new Error('시트 응답 시간 초과')), 20000);
+    window[cb] = json => json.status === 'error' ? end(reject, new Error('시트 오류')) : end(resolve, json);
+    s.onerror = ()=>end(reject, new Error('시트 접근 불가'));
+    s.src = `https://docs.google.com/spreadsheets/d/${BASE_SHEET_ID}/gviz/tq?tqx=out:json;responseHandler:${cb}&sheet=${encodeURIComponent(tab)}&headers=1&_=${Date.now()}`;
+    document.body.appendChild(s);
+  });
+}
+async function readTab(tab, heads){
+  const { table } = await gviz(tab);
+  const idx = heads.map(h=>table.cols.findIndex(c=>(c.label||'').trim() === h));
+  if(idx.includes(-1)) throw new Error(`[${tab}] 탭에서 "${heads[idx.indexOf(-1)]}" 열을 찾지 못했습니다`);
+  return table.rows.map(r=>idx.map(i=>{ const c = r.c[i]; return c && c.v != null ? String(c.v).trim() : ''; }));
+}
+async function loadBase(){
+  $('baseErr').hidden = true;
+  try{
+    const [m, p, l] = await Promise.all([
+      readTab('모델', ['International Machine ID','model line','model']),
+      readTab('부품', ['부품번호','부품명','머신종류']),
+      readTab('모델연결', ['model','머신종류'])
+    ]);
+    models = m.filter(r=>r[0] && r[2]).map(r=>({ id:r[0], line:r[1], model:r[2] }));
+    parts = p.filter(r=>r[0]).map(r=>({ no:r[0], name:r[1], type:r[2], key:partKey(r[0]) }));
+    partByKey = new Map(); parts.forEach(x=>{ if(!partByKey.has(x.key)) partByKey.set(x.key, x); });
+    linkMap = new Map();
+    l.forEach(([a,b])=>{ if(a && b){ if(!linkMap.has(a)) linkMap.set(a, []); linkMap.get(a).push(b); } });
+    buildIdMaps();
+    baseReady = true;
+    applyModels();
+  }catch(e){
+    $('model').innerHTML = '<option value="">기준데이터 없음</option>';
+    $('baseErr').innerHTML = `모델·부품 시트를 불러오지 못했습니다 (${esc(e.message)}). 시트 공유가 "링크가 있는 모든 사용자 - 뷰어"인지 확인하세요. <button onclick="loadBase()">다시 시도</button>`;
+    $('baseErr').hidden = false;
+  }
+}
+
+/* Machine ID → 모델 : 그대로 → 대문자 → 공백·하이픈 무시 순서로 대조 */
+let idExact, idUpper, idLoose;
+const loose = s => s.toUpperCase().replace(/[\s\-_]/g,'');
+function buildIdMaps(){
+  idExact = new Map(); idUpper = new Map(); idLoose = new Map();
+  const put = (map,k,v)=>{ if(!map.has(k)) map.set(k,v); };
+  models.forEach(m=>{ put(idExact,m.id,m.model); put(idUpper,m.id.toUpperCase(),m.model); put(idLoose,loose(m.id),m.model); });
+}
+function modelOf(id){ return idExact.get(id) || idUpper.get(id.toUpperCase()) || idLoose.get(loose(id)) || null; }
+
+/* 부품번호 비교용 : HIQ_ 접두어, 앞자리 0, 대소문자 차이 무시 */
+function partKey(s){ return String(s).trim().toUpperCase().replace(/^HIQ_/,'').replace(/^0+(?=.)/,''); }
+/* "118271(1) : 99854(1) :" → [{no, qty}] */
+function splitParts(s){
+  return String(s||'').replace(/\(\s*(\d+)\s*\)/g,'#$1 ').split(/[\s:,;|/]+/).filter(Boolean).map(t=>{
+    const [no, q] = t.split('#'); return { no, qty:Number(q)||1 };
+  }).filter(t=>t.no);
+}
+
+/* ============================== 로우데이터 읽기 ============================== */
+let raw = null;     // {name, head:[], rows:[[]]}
+let col = { id:-1, parts:-1, note:-1 };
+let info = {};      // 표시용 열
+let data = [];      // {id, model, note, flat, keys:Set, toks, no, date, who}
+
+const normHead = s => String(s==null?'':s).replace(/[\s ]+/g,' ').trim();
+const letter = i => { let s=''; for(i++; i>0; i=Math.floor((i-1)/26)) s = String.fromCharCode(65+(i-1)%26) + s; return s; };
+
+function decode(buf){
+  try{ return new TextDecoder('utf-8',{fatal:true}).decode(buf); }
+  catch(e){ return new TextDecoder('euc-kr').decode(buf); }
+}
+function htmlRows(text){
+  const doc = new DOMParser().parseFromString(text,'text/html');
+  const out = [];
+  doc.querySelectorAll('tr').forEach(tr=>{
+    const row = [];
+    for(const td of tr.cells){
+      td.querySelectorAll('br').forEach(b=>b.replaceWith('\n'));
+      row.push(td.textContent.trim());
+      for(let k=1; k<td.colSpan; k++) row.push('');
+    }
+    out.push(row);
+  });
+  return out;
+}
+const findHeadRow = rows => rows.slice(0,15).findIndex(r=>r.some(c=>normHead(c).toLowerCase()==='international machine id'));
+function parseFile(buf, name){
+  const u8 = new Uint8Array(buf);
+  const isZip = u8[0]===0x50 && u8[1]===0x4b, isOle = u8[0]===0xd0 && u8[1]===0xcf;
+  let sheets;
+  if(!isZip && !isOle){
+    const text = decode(buf).replace(/^﻿/,'');
+    if(/<(table|html|meta)\b/i.test(text.slice(0,5000))) sheets = [htmlRows(text)];
+    else{ const wb = XLSX.read(text,{type:'string',raw:true}); sheets = wb.SheetNames.map(n=>toRows(wb.Sheets[n])); }
+  }else{
+    const wb = XLSX.read(u8,{type:'array',dense:true,dateNF:'yyyy-mm-dd'});
+    sheets = wb.SheetNames.map(n=>toRows(wb.Sheets[n]));
+  }
+  let rows = sheets.find(r=>findHeadRow(r)>=0) || sheets.find(r=>r.length>1);
+  if(!rows) throw new Error('파일에서 표를 찾지 못했습니다.');
+  const h = Math.max(findHeadRow(rows),0);
+  const width = rows.reduce((a,r)=>Math.max(a,r.length),0);
+  const head = Array.from({length:width},(_,i)=>normHead(rows[h][i]));
+  return { name, head, rows: rows.slice(h+1) };
+}
+function toRows(ws){ return ws && ws['!ref'] ? XLSX.utils.sheet_to_json(ws,{header:1,raw:false,defval:'',dateNF:'yyyy-mm-dd'}) : []; }
+
+function pick(names, fallback){
+  for(const n of names){ const i = raw.head.findIndex(h=>h.toLowerCase()===n.toLowerCase()); if(i>=0) return i; }
+  return fallback!=null && fallback < raw.head.length ? fallback : -1;
+}
+function loadFile(file){
+  if(!file) return;
+  $('fileErr').hidden = true;
+  $('dropTitle').textContent = '읽는 중…';
+  $('dropSub').textContent = file.name;
+  $('drop').hidden = false; $('filePanel').hidden = true;
+  const rd = new FileReader();
+  rd.onerror = ()=>fileFail('파일을 열지 못했습니다.');
+  rd.onload = ()=>setTimeout(()=>{
+    try{
+      raw = parseFile(rd.result, file.name);
+      // 제목으로 먼저 찾고, 없으면 기본 위치(W / AO / AL)
+      col.id    = pick(['International Machine ID'], 22);
+      col.parts = pick(['부품사용내역'], 40);
+      col.note  = pick(['Technician note'], 37);
+      info = { no:pick(['관리번호']), date:pick(['완료일']), date2:pick(['수리완료시간']), who:pick(['담당자']) };
+      const op = raw.head.map((h,i)=>`<option value="${i}">${letter(i)}열 · ${esc(h||'(제목 없음)')}</option>`).join('');
+      [['cId','id'],['cParts','parts'],['cNote','note']].forEach(([el,k])=>{
+        $(el).innerHTML = '<option value="-1">선택하세요</option>' + op; $(el).value = col[k];
+      });
+      const bad = Object.values(col).includes(-1);
+      $('colsBox').hidden = !bad; $('btnCols').setAttribute('aria-expanded', bad);
+      resetDrop(); $('drop').hidden = true; $('filePanel').hidden = false;
+      applyModels();
+    }catch(e){
+      fileFail(/password|encrypt/i.test(e.message) ? '암호가 걸린 파일입니다. 암호를 풀고 다시 넣어주세요.' : '파일을 읽지 못했습니다. ' + e.message);
+    }
+  },30);
+  rd.readAsArrayBuffer(file);
+}
+function resetDrop(){
+  $('dropTitle').textContent = '📂 로우데이터 파일 넣기';
+  $('dropSub').textContent = '여기로 끌어다 놓거나 눌러서 선택 · xls, xlsx, csv · 파일은 이 PC 안에서만 읽습니다';
+}
+function fileFail(msg){
+  raw = null; data = []; resetDrop();
+  $('fileErr').textContent = msg; $('fileErr').hidden = false;
+  applyModels();
+}
+
+/* 로우데이터 + 기준데이터 → 분석용 행 */
+function buildData(){
+  data = [];
+  if(!raw || !baseReady) return;
+  const g = (r,i)=> i>=0 && r[i]!=null ? String(r[i]).trim() : '';
+  raw.rows.forEach(r=>{
+    const id = g(r,col.id), no = g(r,info.no);
+    if(!id && !no) return;
+    const note = g(r,col.note), toks = splitParts(g(r,col.parts));
+    data.push({ id, no, note, flat:flat(note), toks, keys:new Set(toks.map(t=>partKey(t.no))),
+      model:id ? modelOf(id) : null, date:g(r,info.date)||g(r,info.date2), who:g(r,info.who) });
+  });
+}
+const flat = s => s.toLowerCase().replace(/\s+/g,'');
+
+/* ============================== 모델 ============================== */
+let usage = new Map();   // 선택 모델에서 실제 사용된 부품 key -> {no, n}
+function applyModels(){
+  buildData();
+  $('unkWarn').hidden = true;
+  if(!baseReady) { render(); return; }
+  const cnt = new Map(), unk = new Map();
+  data.forEach(d=>{ if(d.model) cnt.set(d.model,(cnt.get(d.model)||0)+1); else { const k = d.id||'(빈칸)'; unk.set(k,(unk.get(k)||0)+1); } });
+  const keep = $('model').value, lines = new Map();
+  models.forEach(m=>{ if(!lines.has(m.line)) lines.set(m.line,new Set()); lines.get(m.line).add(m.model); });
+  let h = '<option value="">모델을 선택하세요</option>';
+  lines.forEach((set,line)=>{
+    h += `<optgroup label="${esc(line)}">` + [...set].sort((a,b)=>(cnt.get(b)||0)-(cnt.get(a)||0) || a.localeCompare(b))
+      .map(m=>`<option value="m:${esc(m)}">${esc(m)}${data.length?` (${fmt(cnt.get(m)||0)}건)`:''}</option>`).join('') + '</optgroup>';
+  });
+  if(unk.size){
+    const list = [...unk].sort((a,b)=>b[1]-a[1]);
+    h += '<optgroup label="모델 시트에 없는 Machine ID">' + list.map(([k,n])=>`<option value="u:${esc(k)}">${esc(k)} (${fmt(n)}건)</option>`).join('') + '</optgroup>';
+    $('unkWarn').textContent = `모델 시트에 없는 Machine ID ${list.length}종 ${fmt(list.reduce((a,x)=>a+x[1],0))}건: ` + list.slice(0,8).map(x=>x[0]).join(', ') + (list.length>8?' 외':'') + '. 모델 목록 맨 아래에서 따로 선택할 수 있습니다.';
+    $('unkWarn').hidden = false;
+  }
+  $('model').innerHTML = h; $('model').disabled = false;
+  $('model').value = keep;
+  if($('model').selectedIndex < 0) $('model').value = '';
+  if(raw){
+    const ds = data.map(d=>(d.date.match(/\d{4}-\d{2}-\d{2}/)||[''])[0]).filter(Boolean).sort();
+    $('fName').textContent = raw.name;
+    $('fMeta').textContent = `${fmt(data.length)}건` + (ds.length?` · 완료일 ${ds[0]} ~ ${ds[ds.length-1]}`:'');
+  }
+  onModel(keep !== $('model').value);
+}
+function modelRows(){
+  const v = $('model').value; if(!v) return [];
+  const k = v.slice(2);
+  return v[0]==='m' ? data.filter(d=>d.model===k) : data.filter(d=>!d.model && (d.id||'(빈칸)')===k);
+}
+function onModel(clear){
+  if(clear){ picked = []; $('partQ').value = ''; renderChips(); }
+  usage = new Map();
+  modelRows().forEach(d=>d.keys.forEach(k=>{
+    const u = usage.get(k); if(u) u.n++; else usage.set(k,{ no:d.toks.find(t=>partKey(t.no)===k).no, n:1 });
+  }));
+  const on = !!$('model').value;
+  $('partQ').disabled = !on;
+  $('partQ').placeholder = on ? '부품번호나 이름으로 검색 (예: 36042-2, monobloc)' : '모델을 먼저 선택하세요';
+  render();
+}
+
+/* ============================== 부품 선택 ============================== */
+let picked = [];     // {no, name, key}
+let optList = [], optAct = 0;
+function candidates(){
+  const v = $('model').value, types = v[0]==='m' ? (linkMap.get(v.slice(2))||[]) : [];
+  const all = $('allParts').checked || (!types.length && !usage.size);
+  const seen = new Set(), out = [];
+  const add = p=>{ if(!seen.has(p.key)){ seen.add(p.key); out.push({ ...p, n:(usage.get(p.key)||{n:0}).n }); } };
+  // 이 모델에서 실제 사용된 번호 (부품 리스트에 없는 번호 포함) → 연결된 머신종류의 부품
+  [...usage].sort((a,b)=>b[1].n-a[1].n).forEach(([k,u])=>add(partByKey.get(k) || { no:u.no, name:'부품 리스트에 없는 번호', type:'', key:k }));
+  parts.forEach(p=>{ if(all || types.includes(p.type)) add(p); });
+  return out;
+}
+function openOpts(){
+  if($('partQ').disabled) return;
+  const sq = s => s.toLowerCase().replace(/[\s\-_]/g,'');
+  const q = $('partQ').value.trim(), words = q.split(/\s+/).map(sq).filter(Boolean);
+  const has = new Set(picked.map(p=>p.key));
+  optList = candidates().filter(p=>!has.has(p.key) && words.every(w=>sq(p.no).includes(w) || sq(p.name).includes(w)));
+  const total = optList.length;
+  optList = optList.slice(0,100); optAct = 0;
+  let h = optList.map((p,i)=>`<div class="opt" role="option" id="opt${i}" data-i="${i}"><div class="no">${esc(p.no)}</div><div class="${p.n?'us':'ty'}">${p.n?`사용 ${fmt(p.n)}건`:esc(p.type)}</div><div class="nm">${esc(p.name)}</div>${p.n?`<div class="ty">${esc(p.type)}</div>`:''}</div>`).join('');
+  if(total>100) h += `<div class="none">외 ${fmt(total-100)}개. 검색어를 더 입력하세요.</div>`;
+  if(!total){
+    h = `<div class="none">이 범위에는 맞는 부품이 없습니다.</div>`;
+    if(/\d/.test(q) && !/\s/.test(q) && !has.has(partKey(q))){
+      optList = [{ no:q, name:'직접 입력', key:partKey(q) }];
+      h += `<div class="opt" role="option" id="opt0" data-i="0"><div class="no">"${esc(q)}" 번호 그대로 추가</div></div>`;
+    }
+  }
+  $('opts').innerHTML = h; $('opts').hidden = false; $('opts').scrollTop = 0;
+  $('partQ').setAttribute('aria-expanded','true');
+  markOpt();
+}
+function closeOpts(){ $('opts').hidden = true; $('partQ').setAttribute('aria-expanded','false'); $('partQ').removeAttribute('aria-activedescendant'); }
+function markOpt(scroll){
+  $('opts').querySelectorAll('.opt').forEach((o,i)=>{
+    o.classList.toggle('act', i===optAct); o.setAttribute('aria-selected', i===optAct);
+    if(i===optAct){ $('partQ').setAttribute('aria-activedescendant', o.id); if(scroll) o.scrollIntoView({block:'nearest'}); }
+  });
+}
+function addPart(p){
+  if(!p) return;
+  const put = x=>{ if(!picked.some(y=>y.key===x.key)) picked.push({ no:x.no, name:x.name, key:x.key }); };
+  put(p);
+  // NES-… 와 RNES-… 는 부품 리스트에 같은 이름으로 올라 있으므로 함께 제외 (필요 없으면 ✕)
+  const twin = p.key.startsWith('RNES-') ? p.key.slice(1) : p.key.startsWith('NES-') ? 'R'+p.key : '';
+  if(twin && partByKey.has(twin)) put(partByKey.get(twin));
+  $('partQ').value = ''; closeOpts(); renderChips(); render();
+}
+function renderChips(){
+  $('chips').innerHTML = picked.map((p,i)=>`<div class="chip">${esc(p.no)}<span>${esc(p.name)}</span><button data-i="${i}" aria-label="${esc(p.no)} 빼기">✕</button></div>`).join('');
+}
+
+/* ============================== 검색 결과 ============================== */
+let hits = [], shown = PAGE, words = [];
+function render(){
+  const box = $('result'), m = $('model').value;
+  words = [...new Set($('text').value.split(/[,，\n]/).map(flat).filter(Boolean))];
+  const need = [];
+  if(!raw) need.push('로우데이터 파일'); if(!m) need.push('모델'); if(!picked.length) need.push('부품번호'); if(!words.length) need.push('찾을 텍스트');
+  if(need.length){ box.innerHTML = `<div class="msg">다음 항목을 채우면 결과가 나옵니다<br><b>${need.join(' · ')}</b></div>`; return; }
+  if(Object.values(col).includes(-1)){ box.innerHTML = '<div class="msg">비교할 열을 찾지 못했습니다. 위에서 열을 선택하세요.</div>'; return; }
+  const rows = modelRows(), keys = picked.map(p=>p.key);
+  const without = rows.filter(d=>!keys.some(k=>d.keys.has(k)));
+  hits = without.filter(d=>words.some(w=>d.flat.includes(w)));
+  shown = PAGE;
+  draw(rows.length, without.length);
+}
+function draw(total, without){
+  const step = (n,l,c='')=>`<div class="step ${c}"><div class="n">${fmt(n)}건</div><div class="l">${l}</div></div>`;
+  let h = `<div class="flow">${step(total,'선택한 모델 전체')}<div class="op">−</div>${step(total-without,'부품번호 입력됨 (제외)')}<div class="op">=</div>${step(without,'부품번호 없음')}<div class="op">→</div>${step(hits.length,'그중 텍스트 포함','hit')}</div>`;
+  h += hits.length
+    ? `<div class="tbl"><table><thead><tr><th>관리번호</th><th>완료일</th><th>담당자</th><th>Machine ID</th><th>수리내역</th><th>입력된 부품</th></tr></thead><tbody id="tb"></tbody></table></div><button class="more" id="more" hidden></button>`
+    : `<div class="msg">조건에 맞는 건이 없습니다.<br>텍스트를 다르게 쓴 경우가 있는지 확인해 보세요.</div>`;
+  $('result').innerHTML = h;
+  if(hits.length){ fill(0); $('more').onclick = ()=>{ const s = shown; shown += PAGE; fill(s); }; }
+}
+function fill(from){
+  const re = new RegExp([...words].sort((a,b)=>b.length-a.length).map(w=>[...w].map(c=>c.replace(/[.*+?^${}()|[\]\\\/]/g,'\\$&')).join('\\s*')).join('|'),'gi');
+  $('tb').insertAdjacentHTML('beforeend', hits.slice(from,shown).map(d=>{
+    let note = '', last = 0;
+    d.note.replace(re,(m,i)=>{ note += esc(d.note.slice(last,i)) + `<mark>${esc(m)}</mark>`; last = i+m.length; return m; });
+    note += esc(d.note.slice(last));
+    const pt = d.toks.length ? d.toks.map(t=>{ const p = partByKey.get(partKey(t.no)); return `<div>${esc(t.no)}${t.qty>1?` ×${t.qty}`:''} <span>${esc(p?p.name:'')}</span></div>`; }).join('') : '<div class="no-part">입력된 부품 없음</div>';
+    return `<tr><td class="id">${esc(d.no)}${d.no?`<button class="cp" data-no="${esc(d.no)}" aria-label="관리번호 ${esc(d.no)} 복사">복사</button>`:''}</td><td class="nw">${esc(d.date)}</td><td class="nw">${esc(d.who)}</td><td class="nw">${esc(d.id)}</td><td class="note">${note}</td><td class="parts">${pt}</td></tr>`;
+  }).join(''));
+  const left = hits.length - shown;
+  $('more').hidden = left <= 0; $('more').textContent = `더 보기 (${fmt(left)}건 남음)`;
+}
+function copy(text, btn){
+  const ok = ()=>{ btn.textContent='복사됨'; btn.classList.add('ok'); setTimeout(()=>{ btn.textContent='복사'; btn.classList.remove('ok'); },1000); };
+  const old = ()=>{ const t=document.createElement('textarea'); t.value=text; t.style.cssText='position:fixed;opacity:0'; document.body.appendChild(t); t.select(); let r=false; try{ r=document.execCommand('copy'); }catch(e){} t.remove(); if(r) ok(); };
+  navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(text).then(ok).catch(old) : old();
+}
+
+/* ============================== 이벤트 ============================== */
+$('file').onchange = e=>{ loadFile(e.target.files[0]); e.target.value=''; };
+$('btnRefile').onclick = ()=>$('file').click();
+['dragover','dragleave','drop'].forEach(t=>document.addEventListener(t,e=>{
+  e.preventDefault(); $('drop').classList.toggle('over', t==='dragover');
+  if(t==='drop' && e.dataTransfer.files.length) loadFile(e.dataTransfer.files[0]);
+}));
+$('btnCols').onclick = ()=>{ const b=$('colsBox'); b.hidden=!b.hidden; $('btnCols').setAttribute('aria-expanded',!b.hidden); };
+[['cId','id'],['cParts','parts'],['cNote','note']].forEach(([el,k])=>$(el).onchange = e=>{ col[k]=Number(e.target.value); applyModels(); });
+$('model').onchange = ()=>onModel(true);
+$('allParts').onchange = ()=>{ if(!$('partQ').disabled){ $('partQ').focus(); openOpts(); } };
+$('partQ').onfocus = openOpts; $('partQ').onclick = ()=>{ if($('opts').hidden) openOpts(); };
+$('partQ').oninput = openOpts;
+$('partQ').onblur = closeOpts;
+$('partQ').onkeydown = e=>{
+  if(e.isComposing) return;
+  if(e.key==='ArrowDown'||e.key==='ArrowUp'){ e.preventDefault(); if($('opts').hidden) return openOpts(); optAct = Math.max(0,Math.min(optList.length-1,optAct+(e.key==='ArrowDown'?1:-1))); markOpt(true); }
+  else if(e.key==='Enter'){ e.preventDefault(); if(!$('opts').hidden) addPart(optList[optAct]); }
+  else if(e.key==='Escape') closeOpts();
+};
+$('opts').onmousedown = e=>{ e.preventDefault(); const o=e.target.closest('.opt'); if(o) addPart(optList[o.dataset.i]); };
+$('chips').onclick = e=>{ const b=e.target.closest('button'); if(b){ picked.splice(b.dataset.i,1); renderChips(); render(); } };
+let tmr; $('text').oninput = ()=>{ clearTimeout(tmr); tmr=setTimeout(render,200); };
+$('result').onclick = e=>{ const b=e.target.closest('.cp'); if(b) copy(b.dataset.no,b); };
+
+render();
+loadBase();
+</script>
+</body>
+</html>
